@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { passwordError, validPassword } from '../../../../packages/contracts/password.cjs'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronLeft, ChevronRight, Inbox, Search, X, type LucideIcon } from 'lucide-react'
 import { useHospital, type User } from './model'
@@ -88,50 +89,74 @@ export type Field = {
   label?: string
   value?: string
   options?: Option[]
+  multiple?: string[]
   optional?: boolean
-  type?: 'date' | 'time' | 'number' | 'textarea' | 'tel'
+  type?: 'date' | 'time' | 'number' | 'textarea' | 'tel' | 'password'
   placeholder?: string
   readOnly?: boolean
 }
 export function Editor({
   title,
+  description,
   fields,
   submit,
   close,
   button = '保存',
+  secondaryAction,
 }: {
   title: string
+  description?: string
   fields: Field[]
-  submit: (form: Record<string, string>) => string | void
+  submit: (form: Record<string, string>) => string | void | Promise<string | void>
   close: () => void
   button?: string
+  secondaryAction?: ReactNode
 }) {
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
   return (
-    <Modal title={title} close={close}>
+    <Modal
+      title={title}
+      close={() => {
+        if (!saving) close()
+      }}
+    >
+      {description && <p className="summary">{description}</p>}
       <form
         className="editor"
         noValidate
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault()
-          const form = Object.fromEntries(
-            [...new FormData(e.currentTarget)].map(([key, val]) => [key, String(val).trim()]),
-          )
+          const values = new FormData(e.currentTarget)
+          const form: Record<string, string> = {}
           for (const f of fields) {
+            const raw = f.multiple
+              ? values.getAll(f.name).join(',')
+              : String(values.get(f.name) ?? '')
+            form[f.name] = f.type === 'password' ? raw : raw.trim()
             if (!f.optional && !form[f.name]) return setError('请填写或选择' + (f.label ?? f.name))
+            if (f.type === 'password' && !validPassword(raw)) return setError(passwordError)
             if (f.type === 'number' && Number(form[f.name]) <= 0)
               return setError((f.label ?? f.name) + '必须大于零')
           }
-          const problem = submit(form)
-          if (problem) setError(problem)
-          else close()
+          if (saving) return
+          setSaving(true)
+          try {
+            const problem = await submit(form)
+            if (problem) setError(problem)
+            else close()
+          } catch (err) {
+            setError(err instanceof Error ? err.message : '保存失败')
+          } finally {
+            setSaving(false)
+          }
         }}
       >
         {fields.map((f) => (
           <label key={f.name}>
             {f.label ?? f.name}
             {f.options ? (
-              <select defaultValue={f.value} name={f.name}>
+              <select multiple={!!f.multiple} defaultValue={f.multiple ?? f.value} name={f.name}>
                 <Options values={f.options} />
               </select>
             ) : f.type === 'textarea' ? (
@@ -147,7 +172,8 @@ export function Editor({
                 name={f.name}
                 defaultValue={f.value}
                 readOnly={f.readOnly}
-                maxLength={90}
+                maxLength={f.type === 'password' ? undefined : 90}
+                autoComplete={f.type === 'password' ? 'new-password' : undefined}
                 placeholder={f.placeholder}
                 type={f.type ?? 'text'}
                 step="any"
@@ -157,10 +183,17 @@ export function Editor({
         ))}
         {error && <p role="alert">{error}</p>}
         <footer>
-          <button type="button" className="secondary" onClick={close}>
+          {secondaryAction && (
+            <div inert={saving} onClickCapture={() => setError('')}>
+              {secondaryAction}
+            </div>
+          )}
+          <button type="button" disabled={saving} className="secondary" onClick={close}>
             取消
           </button>
-          <button className="primary">{button}</button>
+          <button disabled={saving} className="primary">
+            {saving ? '保存中…' : button}
+          </button>
         </footer>
       </form>
     </Modal>
@@ -221,19 +254,23 @@ export function Table({
   limit,
   selected,
   onPageChange,
+  remote,
 }: {
   columns: string[]
   rows: { id: string; cells: ReactNode[] }[]
   limit?: number
   selected?: string
   onPageChange?: (id: string) => void
+  remote?: { page: number; total: number; turn: (page: number) => void }
 }) {
   const { data } = useHospital()
   const size = limit ?? Number(data.settings.每页条数)
   const [index, setIndex] = useState(0)
-  const total = Math.max(1, Math.ceil(rows.length / size))
-  const current = Math.min(index, total - 1)
+  const count = remote?.total ?? rows.length
+  const total = Math.max(1, Math.ceil(count / size))
+  const current = remote ? remote.page - 1 : Math.min(index, total - 1)
   function turnPage(next: number) {
+    if (remote) return remote.turn(next + 1)
     setIndex(next)
     const first = rows[next * size]
     if (first) onPageChange?.(first.id)
@@ -250,7 +287,7 @@ export function Table({
             </tr>
           </thead>
           <tbody>
-            {rows.slice(current * size, (current + 1) * size).map((row) => (
+            {(remote ? rows : rows.slice(current * size, (current + 1) * size)).map((row) => (
               <tr key={row.id} className={selected === row.id ? 'chosen' : ''}>
                 {row.cells.map((cell, i) => (
                   <td key={columns[i]}>{cell}</td>
@@ -264,7 +301,7 @@ export function Table({
         <Empty />
       ) : rows.length > size || !limit ? (
         <div className="pager">
-          <span>共 {rows.length} 条</span>
+          <span>共 {count} 条</span>
           <div className="row">
             <button disabled={!current} aria-label="上一页" onClick={() => turnPage(current - 1)}>
               <ChevronLeft />

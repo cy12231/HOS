@@ -1,0 +1,38 @@
+import { passwordError, validPassword } from '../packages/contracts/password.cjs'
+
+async function main() {
+  if (process.env.NODE_ENV === 'production') throw new Error('禁止在生产环境导入示例数据')
+  const local = process.argv.includes('--demo')
+  process.env.HOS_LOCAL_DEMO = local ? '1' : '0'
+  const { openDatabase } = await import('../apps/api/src/modules/operations/database')
+  const { seed } = await import('../apps/api/src/modules/operations/fixtures')
+  const password = local ? '123456' : process.env.HOS_SEED_PASSWORD
+  const db = openDatabase()
+  try {
+    const existing = await db.hospital.count()
+    if (existing) {
+      console.log('已保留原有医院、账号与密码。')
+      return
+    }
+    if ((await db.user.count()) || (await db.policy.count()))
+      throw new Error('检测到部分初始化数据，已停止导入以免覆盖，请检查现有账号与授权。')
+    if (!validPassword(password))
+      throw new Error('请修改 .env 中的 HOS_SEED_PASSWORD，初始' + passwordError)
+    await seed(db, password, local)
+    console.log(
+      local
+        ? '本地演示账号已就绪。'
+        : '已创建开发账号。工号 10001 或 10023，首次密码请查看本机 .env 中的 HOS_SEED_PASSWORD。',
+    )
+  } finally {
+    await db.$disconnect()
+  }
+}
+main().catch((error) => {
+  console.error(
+    error.name?.startsWith('Prisma')
+      ? '无法导入初始数据，请检查数据库连接与迁移结果。'
+      : error.message,
+  )
+  process.exitCode = 1
+})

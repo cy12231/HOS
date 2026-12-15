@@ -12,6 +12,7 @@ import {
 import type { ApiFailure, ApiSuccess } from '@hos/contracts'
 import type { Response } from 'express'
 import { map, type Observable } from 'rxjs'
+import { Problem, databaseProblem } from '../modules/operations/access'
 
 @Injectable()
 export class ResponseInterceptor implements NestInterceptor {
@@ -36,10 +37,15 @@ export class HttpErrorFilter implements ExceptionFilter {
   catch(error: unknown, host: ArgumentsHost) {
     const response = host.switchToHttp().getResponse<Response>()
     const requestId = response.locals.requestId
-    const status = error instanceof HttpException ? error.getStatus() : 500
+    const cause = databaseProblem(error) ?? error
+    const status = cause instanceof HttpException ? cause.getStatus() : 500
     const [code, message] = errors[status] ?? ['REQUEST_FAILED', '请求失败，请稍后重试']
     if (status >= 500) Logger.error({ requestId, status, code }, '接口异常')
     if (!response.headersSent)
-      response.status(status).json({ code, message, requestId } satisfies ApiFailure)
+      response.status(status).json({
+        code,
+        message: cause instanceof Problem ? cause.message : message,
+        requestId,
+      } satisfies ApiFailure)
   }
 }

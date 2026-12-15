@@ -331,7 +331,7 @@ nav button[aria-current] {
   box-shadow: 0 0 0 6px #07ae9c25;
 }
 .mobile,
-.close-nav,
+.shell .close-nav,
 .shade {
   display: none;
 }
@@ -431,7 +431,7 @@ nav button[aria-current] {
     width: 258px;
     z-index: 46;
   }
-  .close-nav {
+  .drawer .close-nav {
     display: flex;
     position: absolute;
     right: 4px;

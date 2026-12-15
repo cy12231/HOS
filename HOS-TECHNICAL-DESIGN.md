@@ -63,9 +63,9 @@ flowchart TD
 | 模块 | 领域职责 | 关键限制 | 需求 |
 | --- | --- | --- | --- |
 | `Auth`、`Access` | 登录退出、会话、当前科室、有效权限计算 | 受保护接口默认拒绝未声明权限的访问 | R-04、R-05 |
-| `Users`、`Roles` | 账号启停、角色分配、角色授权 | 固定角色集合及权限上限 | A-02、A-03 |
+| `Users`、`Roles` | 账号启停、角色分配、角色授权、分工转交 | 固定角色集合及权限上限，转交前复核责任人、状态和接收人任职 | A-02、A-03、A-07 |
 | `Organization`、`Settings` | 医院、科室、人员归属、系统参数 | 主任只维护授权科室内的医生和护士任职 | A-01、A-04、D-01、D-02 |
-| `Schedules`、`Reports` | 排班、患者概览、业务进度、科室统计 | 保存排班时检查任职，统计与明细共用范围 | D-03 至 D-05 |
+| `Schedules`、`Reports` | 排班、患者概览、业务进度、科室统计 | 保存排班时检查任职，统计与明细共用范围 | A-06、D-03 至 D-05 |
 | `Patients`、`Encounters` | 患者查询、历史就诊、接诊与门诊记录 | 每条就诊记录单独授权 | M-01、M-02 |
 | `Records`、`Diagnoses` | 病历版本、诊断记录 | 编辑时验证责任关系及版本 | M-03 |
 | `Orders` | 医生开具与变更医嘱，护士登记执行结果 | 分开授权、分表存储，统一处理状态冲突 | M-04、N-04 |
@@ -182,11 +182,15 @@ erDiagram
 | `POST /auth/login`、`POST /auth/logout` | 登录、退出 | 登录限速、账号状态、凭据验证、会话撤销 |
 | `GET /me`、`PUT /me/department` | 加载权限、切换科室 | 目标任职有效，旧上下文版本匹配 |
 | `POST /users`、`PATCH /users/{id}` | 创建、修改或停用账号 | 全局账号管理权限，角色编码有效 |
+| `PUT /users/{id}/password` | 用工号定位账号，提交新密码和 `expectedVersion` | 仅限具有用户管理权限的超级管理员。事务内更新密码哈希和账号版本、撤销目标账号全部会话并记录审计。响应与日志均不含密码或哈希 |
+| `GET /users/{id}/assignments` | 按工号读取分科室待办、历史数量、今日及以后排班数量和接收人 | 仅授予用户管理权限的超级管理员可用。返回待办标识与就诊时间，不返回患者资料或病历正文 |
+| `POST /users/{id}/assignments/{dept}/transfer` | 提交分工类型 `kind`（`visit` 或 `care`）、选中标识 `keys`、接收人工号 `recipient` 和账号版本 `expectedVersion` | 仅用户管理权限可用。事务内校验原归属、状态、同科任职和岗位，整批转交并记录审计。候诊更改负责医生，未完成护理停用原分工并为接收人建立或恢复未完成分工 |
 | `GET /roles`、`PUT /roles/{code}/permissions` | 查看角色、调整授权 | 固定角色、权限上限、变更审计 |
 | `PUT /users/{id}/departments` | 维护用户科室和业务范围 | 全局管理权限，校验所有科室与授权范围 |
 | `PATCH /hospitals/{id}`、`PATCH /departments/{id}`、`PUT /settings/{key}` | 管理医院、科室及系统参数 | 对应管理权限，变更前后摘要 |
 | `GET /departments/{id}/staff`、`PUT /departments/{id}/staff/{userId}` | 查看和维护科室人员 | 主任仅能维护本科室医生和护士的任职 |
-| `POST /schedules`、`PATCH /schedules/{id}` | 制定和调整排班 | 日期有效，人员在排班时段内属于本科室 |
+| `GET /schedules`、`POST /schedules`、`PATCH /schedules/{id}`、`DELETE /schedules/{id}` | 科室主任查看、新增、调整和移除排班 | 仅限当前任职科室，人员在排班时段内属于本科室 |
+| `GET`、`POST /departments/{dept}/schedules`，`PATCH`、`DELETE /departments/{dept}/schedules/{id}` | 超级管理员按科室管理排班，查询可用 `range=upcoming` 获取今天及以后的记录 | 按目标科室校验人员、班次和版本并记录审计，不改变会话科室。已停用科室只读 |
 | `GET /reports/department`、`GET /patients` | 科室统计、按角色查询患者 | 限定可见范围与返回字段 |
 | `GET /patients/{id}/encounters`、`POST /encounters` | 查询历史、开始接诊 | 逐次授权，创建时检查接诊分配 |
 | `POST /encounters/{id}/notes`、`POST /encounters/{id}/diagnoses` | 门诊记录、诊断 | 校验当前就诊及医生职责 |
@@ -279,7 +283,7 @@ sequenceDiagram
 | 页面组 | 主要页面 | 展示规则 |
 | --- | --- | --- |
 | 公共 | 登录、工作台、科室切换、无权访问 | 以当前身份与权限生成导航，切换时重置业务状态 |
-| 系统管理 | 医院、科室、账号、授权、参数、审计、运行监控 | 四个角色固定展示，仅编辑允许授予的权限 |
+| 系统管理 | 医院、科室、科室排班、账号、授权、参数、审计、运行监控 | 四个角色固定展示。管理员从科室列表或编辑弹窗进入排班时，自动选中对应科室 |
 | 科室管理 | 人员、排班、科室患者、业务进度、运营统计 | 当前科室持续可见，统计与明细带相同筛选条件 |
 | 医生工作台 | 接诊、历史就诊、病历、诊断、医嘱、申请、处方 | 持续显示当前患者和就诊标识，切换前处理未提交内容 |
 | 护士工作台 | 待执行医嘱、护理任务、体征、患者状态、护理记录、交接班 | 医嘱正文只读，执行登记与护理编辑分别授权 |

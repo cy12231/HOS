@@ -21,7 +21,7 @@ const services = [
   {
     key: 'database',
     title: '关系数据库',
-    description: '检查数据库连接和四种固定角色',
+    description: '检查数据库、角色权限、医院和管理员账号',
     icon: Database,
   },
   { key: 'cache', title: '缓存服务', description: '验证缓存认证与连接响应', icon: HardDrive },
@@ -145,7 +145,14 @@ export default function Home() {
                   <Icon size={22} />
                 </div>
                 <div className="flex-1">
-                  <h3 className="font-semibold">{title}</h3>
+                  <h3 className="font-semibold">
+                    {title}
+                    {key === 'database' && report
+                      ? report.databaseMode === 'sqlite'
+                        ? ' · SQLite 演示库'
+                        : ' · PostgreSQL'
+                      : ''}
+                  </h3>
                   <p className="mt-1 text-sm text-slate-500">{description}</p>
                 </div>
                 <span className="status" data-state={status(key)}>
@@ -165,7 +172,9 @@ export default function Home() {
             <Dialog.Content className="fixed top-1/2 left-1/2 w-[min(90vw,430px)] -translate-1/2 rounded-2xl bg-white p-7 shadow-xl">
               <Dialog.Title className="text-xl font-bold">连接检查</Dialog.Title>
               <Dialog.Description className="mt-4 leading-7 text-slate-600">
-                先确认容器服务已启动，再检查数据库迁移及角色初始化结果。若应用接口连接失败，请检查后端进程和端口配置。恢复后点击“重新检查”。
+                {report?.databaseMode === 'sqlite'
+                  ? '当前使用独立演示库，缓存和对象存储未启动时会显示未就绪。如需连接 PostgreSQL，请启动 Docker Desktop 后使用 npm run dev。'
+                  : '请在项目根目录运行 npm run doctor 检查容器和数据库连接。恢复后点击“重新检查”。'}
               </Dialog.Description>
               <Dialog.Close
                 aria-label="关闭"

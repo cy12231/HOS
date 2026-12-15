@@ -1,6 +1,6 @@
 import { Controller, Get, Header, Inject, Injectable, type OnModuleDestroy } from '@nestjs/common'
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
-import { PrismaClient } from '@prisma/client'
+import { demo, openDatabase } from '../operations/database'
 import type { HealthReport } from '@hos/contracts'
 import { createConnection } from 'node:net'
 
@@ -31,11 +31,17 @@ function pingRedis(endpoint: string): Promise<boolean> {
 
 @Injectable()
 export class HealthService implements OnModuleDestroy {
-  private readonly db = new PrismaClient()
+  private readonly db = openDatabase()
 
   async check(): Promise<HealthReport> {
     const [db, redis, minio] = await Promise.allSettled([
-      this.db.role.count(),
+      Promise.all([
+        this.db.role.count(),
+        this.db.policy.count(),
+        this.db.hospital.count(),
+        this.db.user.count({ where: { active: true, role: 'SUPER_ADMIN' } }),
+        this.db.session.count(),
+      ]),
       pingRedis(process.env.REDIS_URL ?? 'redis://127.0.0.1:56379'),
       fetch(
         new URL('/minio/health/ready', process.env.MINIO_ENDPOINT ?? 'http://127.0.0.1:59000'),
@@ -46,9 +52,15 @@ export class HealthService implements OnModuleDestroy {
     ])
     return {
       checkedAt: new Date().toISOString(),
+      databaseMode: demo ? 'sqlite' : 'postgresql',
       services: {
         api: true,
-        database: db.status === 'fulfilled' && db.value === 4,
+        database:
+          db.status === 'fulfilled' &&
+          db.value[0] === 4 &&
+          db.value[1] === 4 &&
+          db.value[2] > 0 &&
+          db.value[3] > 0,
         cache: redis.status === 'fulfilled' && redis.value,
         storage: minio.status === 'fulfilled' && minio.value.ok,
       },
@@ -77,15 +89,16 @@ export class HealthController {
         requestId: { type: 'string', format: 'uuid' },
         data: {
           type: 'object',
-          required: ['checkedAt', 'services'],
+          required: ['checkedAt', 'services', 'databaseMode'],
           properties: {
             checkedAt: { type: 'string', format: 'date-time' },
+            databaseMode: { type: 'string', enum: ['sqlite', 'postgresql'] },
             services: {
               type: 'object',
               required: ['api', 'database', 'cache', 'storage'],
               properties: {
                 api: { type: 'boolean', description: '应用接口' },
-                database: { type: 'boolean', description: '数据库与四种角色' },
+                database: { type: 'boolean', description: '数据库、业务表及初始账号' },
                 cache: { type: 'boolean', description: '缓存' },
                 storage: { type: 'boolean', description: '对象存储' },
               },

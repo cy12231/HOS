@@ -2,6 +2,7 @@ export type ServiceKey = 'api' | 'database' | 'cache' | 'storage'
 
 export interface HealthReport {
   checkedAt: string
+  databaseMode: 'sqlite' | 'postgresql'
   services: Record<ServiceKey, boolean>
 }
 

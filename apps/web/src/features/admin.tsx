@@ -1,44 +1,76 @@
 import { useState } from 'react'
-import { Building2, CheckCircle, ClipboardList, Edit3, Plus, Users } from 'lucide-react'
-import { Badge, Editor, Filter, Metrics, Person, SearchBox, Table, Title, type Field } from './ui'
+import { passwordRange } from '../../../../packages/contracts/password.cjs'
 import {
-  menus,
-  roles,
-  uid,
-  useHospital,
-  type Role,
-  type User,
-  type Department as Dept,
-} from './model'
+  Building2,
+  CalendarDays,
+  CheckCircle,
+  ClipboardList,
+  Edit3,
+  KeyRound,
+  Plus,
+  Users,
+} from 'lucide-react'
+import {
+  Badge,
+  Editor,
+  Empty,
+  Filter,
+  Metrics,
+  Person,
+  SearchBox,
+  Table,
+  Title,
+  type Field,
+} from './ui'
+import { menus, roles, useHospital, type Role, type User, type Department as Dept } from './model'
+import { Schedule } from './department'
+import { Assignments } from './assignments'
 
-export function Personnel({ local = false }: { local?: boolean }) {
-  const { data, staff, page, commit, user, deptName } = useHospital()
+function Personnel() {
+  const { data, page, save, deptName } = useHospital()
   const [keyword, search] = useState('')
   const [role, setRole] = useState('')
   const [dept, setDept] = useState('')
   const [status, setStatus] = useState('')
   const [edit, setEdit] = useState<User | null | 'new'>(null)
+  const [settingPassword, setSettingPassword] = useState(false)
+  const [workId, setWorkId] = useState('')
+  const worker = data.users.find((u) => u.id === workId)
+  const workLink = (u: User) => (
+    <button className="link" type="button" onClick={() => setWorkId(u.id)}>
+      <ClipboardList size={15} />
+      查看分工
+    </button>
+  )
   const active = edit && edit !== 'new' ? edit : null
   const departments = data.departments.map((d) => ({ value: d.id, label: d.name }))
-  const members = local ? staff.filter((u) => ['医生', '护士'].includes(u.role)) : data.users
-  const rows = members.filter(
+  const rows = data.users.filter(
     (u) =>
       (u.name + u.id).includes(keyword.trim()) &&
       (!role || role === u.role) &&
       (!dept || dept === u.dept || u.otherDepts?.includes(dept)) &&
       (!status || u.active === (status === '启用')),
   )
-  const availableRoles = local ? ['医生', '护士'] : [...roles]
+  const availableRoles = [...roles]
   const fields: Field[] = [
     { name: '姓名', value: active?.name },
     { name: '工号', value: active?.id, readOnly: !!active },
+    ...(!active
+      ? [
+          {
+            name: '初始密码',
+            type: 'password' as const,
+            placeholder: '请输入 ' + passwordRange + '初始密码',
+          },
+        ]
+      : []),
     { name: '系统角色', value: active?.role ?? '医生', options: availableRoles },
     {
-      name: '所属科室',
-      value: active?.dept ?? departments[0]?.value,
-      options: local
-        ? departments.filter((d) => d.value === user.dept)
-        : [...departments, { label: '全院', value: 'all' }],
+      name: '任职科室',
+      label: '任职科室（按住 Ctrl 多选，超级管理员无需选择）',
+      optional: true,
+      options: departments,
+      multiple: active ? [active.dept, ...(active.otherDepts ?? [])] : [],
     },
     { name: '联系电话', type: 'tel', value: active?.phone, optional: true },
     {
@@ -47,17 +79,15 @@ export function Personnel({ local = false }: { local?: boolean }) {
       options: ['启用', '停用'],
     },
   ]
-  const label = local ? '人员' : '用户'
+  const label = '用户'
   return (
     <>
       <Title
         action={
-          !local && (
-            <button className="primary" onClick={() => setEdit('new')}>
-              <Plus />
-              新增用户
-            </button>
-          )
+          <button className="primary" onClick={() => setEdit('new')}>
+            <Plus />
+            新增用户
+          </button>
         }
       >
         {page}
@@ -65,14 +95,7 @@ export function Personnel({ local = false }: { local?: boolean }) {
       <section className="panel">
         <div className="filters">
           <SearchBox value={keyword} onChange={search} placeholder="搜索姓名或工号" />
-          {!local && (
-            <Filter
-              label="全部科室"
-              items={[...departments, { label: '全院', value: 'all' }]}
-              value={dept}
-              set={setDept}
-            />
-          )}
+          <Filter label="全院" items={departments} value={dept} set={setDept} />
           <Filter label="全部角色" items={availableRoles} value={role} set={setRole} />
           <Filter label="全部状态" items={['启用', '停用']} value={status} set={setStatus} />
           <button
@@ -95,17 +118,18 @@ export function Personnel({ local = false }: { local?: boolean }) {
             cells: [
               <Person key="name" user={u} />,
               u.id,
-              local
-                ? deptName(user.dept)
-                : [u.dept, ...(u.otherDepts ?? [])].map(deptName).join('、'),
+              u.dept ? [u.dept, ...(u.otherDepts ?? [])].map(deptName).join('、') : '暂无任职',
               <Badge key="role" value={u.role} />,
               <span key="status" className={'dot ' + (u.active ? 'green-dot' : '')}>
                 {u.active ? '启用' : '停用'}
               </span>,
-              <button key="edit" className="link" onClick={() => setEdit(u)}>
-                <Edit3 size={15} />
-                编辑
-              </button>,
+              <div className="row" key="actions">
+                <button className="link" onClick={() => setEdit(u)}>
+                  <Edit3 size={15} />
+                  编辑
+                </button>
+                {workLink(u)}
+              </div>,
             ],
           }))}
         />
@@ -113,54 +137,79 @@ export function Personnel({ local = false }: { local?: boolean }) {
       {edit && (
         <Editor
           title={(active ? '编辑' : '新增') + label}
-          close={() => setEdit(null)}
-          fields={
-            local
-              ? fields.map((f) =>
-                  ['系统角色', '所属科室', '账号状态'].includes(f.name)
-                    ? {
-                        name: f.name,
-                        readOnly: true,
-                        value: f.name === '所属科室' ? deptName(user.dept) : f.value,
-                      }
-                    : f,
-                )
-              : fields
+          secondaryAction={
+            active && (
+              <div className="row">
+                <button type="button" className="link" onClick={() => setSettingPassword(true)}>
+                  <KeyRound size={15} />
+                  设置密码
+                </button>
+                {workLink(active)}
+              </div>
+            )
           }
-          submit={(f) => {
-            if (!/^\d{4,10}$/.test(f.工号!)) return '工号需为 4 至 10 位数字'
-            if (!active && data.users.some((u) => u.id === f.工号)) return '该工号已存在'
-            const next: User = {
-              name: f.姓名!,
-              photo: active?.photo ?? -1,
-              id: f.工号!,
-              phone: f.联系电话!,
-              dept: local ? active!.dept : f.所属科室!,
-              otherDepts:
-                active && f.系统角色 === active.role && (local || f.所属科室 === active.dept)
-                  ? active.otherDepts
-                  : [],
-              active: f.账号状态 === '启用',
-              role: f.系统角色 as Role,
-            }
-            if ((next.role === '超级管理员') !== (next.dept === 'all'))
-              return '超级管理员请选择全院，其他角色请选择具体科室'
-            if (active?.id === user.id && (!next.active || next.role !== user.role))
-              return '当前登录账号需保留管理权限'
-            if (
-              active &&
-              data.shifts.some((s) => s.staff === active.id) &&
-              (next.dept !== active.dept || next.role !== active.role || !next.active)
-            )
-              return '请先调整此人员的排班'
-            commit(
+          close={() => setEdit(null)}
+          fields={fields}
+          submit={(f) =>
+            save(
+              active ? '/users/' + active.id : '/users',
+              active ? 'PATCH' : 'POST',
               {
-                users: active
-                  ? data.users.map((u) => (u.id === active.id ? next : u))
-                  : [next, ...data.users],
+                ...(active
+                  ? { expectedVersion: active.version }
+                  : { login: f.工号, password: f.初始密码 }),
+                name: f.姓名,
+                phone: f.联系电话,
+                role: f.系统角色,
+                active: f.账号状态 === '启用',
+                departments:
+                  f.系统角色 === '超级管理员' ? [] : f.任职科室?.split(',').filter(Boolean),
               },
-              label + (active ? '资料已更新' : '已添加'),
+              '账号及任职已保存',
             )
+          }
+        />
+      )}
+      {active && settingPassword && (
+        <Editor
+          title="设置密码"
+          description={
+            active.name +
+            '（工号 ' +
+            active.id +
+            '）' +
+            (active.id === data.user.id
+              ? '是当前登录账号。设置后将退出所有设备，未保存的资料修改会丢失。'
+              : '的新密码将立即生效，该用户需重新登录。其他资料不会同时保存。')
+          }
+          button="确认设置"
+          close={() => setSettingPassword(false)}
+          fields={[
+            { name: '新密码', type: 'password', placeholder: '请输入 ' + passwordRange + '新密码' },
+            { name: '确认新密码', type: 'password', placeholder: '请再次输入新密码' },
+          ]}
+          submit={async (f) => {
+            if (f.新密码 !== f.确认新密码) return '两次输入的新密码不一致'
+            await save(
+              '/users/' + active.id + '/password',
+              'PUT',
+              { password: f.新密码, expectedVersion: active.version },
+              active.id === data.user.id
+                ? '密码已设置，请使用新密码重新登录'
+                : active.name + '的密码已设置',
+            )
+            setEdit({ ...active, version: active.version + 1 })
+          }}
+        />
+      )}
+      {worker && (
+        <Assignments
+          user={worker}
+          inEditor={!!active}
+          close={() => setWorkId('')}
+          edit={() => {
+            setWorkId('')
+            if (!active) setEdit(worker)
           }}
         />
       )}
@@ -199,7 +248,7 @@ function Logs({ preview = false }: { preview?: boolean }) {
 }
 
 function Permissions() {
-  const { data, commit } = useHospital()
+  const { data, save, notify } = useHospital()
   const [role, setRole] = useState<Role>('医生')
   const denied = data.denied[role] ?? []
   return (
@@ -227,7 +276,12 @@ function Permissions() {
                   const next = e.target.checked
                     ? denied.filter((p) => p !== name)
                     : [...denied, name]
-                  commit({ denied: { ...data.denied, [role]: next } }, role + '页面权限已更新')
+                  void save(
+                    '/roles/' + role + '/permissions',
+                    'PUT',
+                    { denied: next, expectedVersion: data.policyVersions[role] },
+                    role + '页面权限已更新',
+                  ).catch((e) => notify(e.message))
                 }}
               />
             </span>
@@ -239,9 +293,21 @@ function Permissions() {
 }
 
 function Departments() {
-  const { data, commit } = useHospital()
+  const { data, save, allowed, go } = useHospital()
   const [edit, setEdit] = useState<Dept | 'new' | null>(null)
   const current = edit === 'new' ? null : edit
+  const rosterLink = (d: Dept) =>
+    allowed('科室排班') && (
+      <button
+        type="button"
+        className="link"
+        aria-label={'查看' + d.name + '排班'}
+        onClick={() => go('科室排班/' + d.id)}
+      >
+        <CalendarDays size={16} />
+        查看排班
+      </button>
+    )
   return (
     <>
       <Title
@@ -256,9 +322,9 @@ function Departments() {
       </Title>
       <section className="panel">
         <Table
-          columns={['科室名称', '所在位置', '科室主任', '人员数量', '操作']}
+          columns={['科室名称', '所在位置', '科室主任', '人员数量', '状态', '操作']}
           rows={data.departments.map((d) => {
-            const staff = data.users.filter((u) => u.dept === d.id)
+            const staff = data.users.filter((u) => u.dept === d.id || u.otherDepts?.includes(d.id))
             return {
               id: d.id,
               cells: [
@@ -266,9 +332,13 @@ function Departments() {
                 d.location,
                 staff.find((u) => u.role === '科室主任')?.name ?? '待分配',
                 staff.length,
-                <button className="link" key={d.id} onClick={() => setEdit(d)}>
-                  编辑
-                </button>,
+                d.active ? '启用' : '停用',
+                <div key="actions" className="row">
+                  <button className="link" onClick={() => setEdit(d)}>
+                    编辑
+                  </button>
+                  {rosterLink(d)}
+                </div>,
               ],
             }
           })}
@@ -278,23 +348,29 @@ function Departments() {
         <Editor
           title={current ? '编辑科室' : '新增科室'}
           close={() => setEdit(null)}
+          secondaryAction={current && rosterLink(current)}
           fields={[
             { name: '科室名称', value: current?.name },
             { name: '所在位置', value: current?.location },
+            {
+              name: '状态',
+              options: ['启用', '停用'],
+              value: current?.active === false ? '停用' : '启用',
+            },
           ]}
-          submit={(f) => {
-            if (data.departments.some((d) => d.id !== current?.id && d.name === f.科室名称))
-              return '科室名称已存在'
-            const next = { id: current?.id ?? uid(), name: f.科室名称!, location: f.所在位置! }
-            commit(
+          submit={(f) =>
+            save(
+              current ? '/departments/' + current.id : '/departments',
+              current ? 'PATCH' : 'POST',
               {
-                departments: current
-                  ? data.departments.map((d) => (d.id === next.id ? next : d))
-                  : [...data.departments, next],
+                name: f.科室名称,
+                location: f.所在位置,
+                active: f.状态 === '启用',
+                expectedVersion: current?.version,
               },
               '科室信息已保存',
             )
-          }}
+          }
         />
       )}
     </>
@@ -302,7 +378,7 @@ function Departments() {
 }
 
 function Settings() {
-  const { data, commit, page } = useHospital()
+  const { data, save, page } = useHospital()
   const [edit, setEdit] = useState(false)
   const hospital = page === '医院管理'
   const values = hospital ? data.hospital : data.settings
@@ -339,12 +415,29 @@ function Settings() {
                   : undefined,
           }))}
           submit={(f) =>
-            commit(
-              hospital
-                ? { hospital: { ...data.hospital, ...f } }
-                : { settings: { ...data.settings, ...f } },
-              '设置已保存',
-            )
+            hospital
+              ? save(
+                  '/hospitals/' + data.hospitalId,
+                  'PATCH',
+                  {
+                    name: f.医院名称,
+                    address: f.医院地址,
+                    phone: f.联系电话,
+                    expectedVersion: data.hospitalVersion,
+                  },
+                  '医院信息已保存',
+                )
+              : save(
+                  '/settings/general',
+                  'PUT',
+                  {
+                    pageSize: Number(f.每页条数),
+                    timeout: Number(f.会话超时),
+                    notice: f.系统公告,
+                    expectedVersion: data.hospitalVersion,
+                  },
+                  '设置已保存',
+                )
           }
         />
       )}
@@ -353,9 +446,32 @@ function Settings() {
 }
 
 export default function Admin() {
-  const { page, data, allowed, go } = useHospital()
+  const { page, data, allowed, go, scheduleDept, scheduleStaff } = useHospital()
   if (page === '用户管理') return <Personnel />
   if (page === '科室管理') return <Departments />
+  if (page === '科室排班') {
+    const department = scheduleDept
+      ? data.departments.find((d) => d.id === scheduleDept)
+      : (data.departments.find((d) => d.active) ?? data.departments[0])
+    if (!department)
+      return (
+        <>
+          <Title>科室排班</Title>
+          <Empty
+            text={
+              scheduleDept ? '未找到指定科室，请从侧边栏重新进入。' : '请先在科室管理中创建科室。'
+            }
+          />
+        </>
+      )
+    return (
+      <Schedule
+        key={department.id + '/' + (scheduleStaff ?? '')}
+        department={department}
+        initialStaff={scheduleStaff}
+      />
+    )
+  }
   return (
     <>
       <Title>{page}</Title>
