@@ -1,0 +1,22 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleCode {
+  SUPER_ADMIN
+  DEPARTMENT_DIRECTOR
+  DOCTOR
+  NURSE
+}
+
+model Role {
+  code        RoleCode @id
+  displayName String   @unique @map("display_name")
+
+  @@map("roles")
+}

@@ -1,0 +1,34 @@
+{
+  "name": "hos",
+  "private": true,
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "scripts": {
+    "env:init": "node scripts/init-env.mjs",
+    "infra:up": "docker compose up -d --wait postgres redis minio && docker compose run --rm --no-deps bucket-init",
+    "infra:down": "docker compose down",
+    "db:generate": "pnpm --filter @hos/database generate",
+    "db:deploy": "pnpm --filter @hos/database deploy-schema",
+    "db:verify": "pnpm --filter @hos/database verify",
+    "setup": "pnpm env:init && pnpm db:generate && pnpm infra:up && pnpm db:deploy && pnpm db:verify",
+    "dev": "pnpm --parallel --filter @hos/web --filter @hos/api dev",
+    "dev:web": "pnpm --filter @hos/web dev",
+    "dev:api": "pnpm --filter @hos/api dev",
+    "build": "pnpm db:generate && pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint apps packages scripts",
+    "format": "prettier --write apps packages scripts",
+    "format:check": "prettier --check apps packages scripts"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "eslint": "9.39.5",
+    "@eslint/js": "9.39.5",
+    "typescript-eslint": "8.66.0",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.6",
+    "@types/node": "24.13.3"
+  }
+}

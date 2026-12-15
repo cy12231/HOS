@@ -1,0 +1,182 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import {
+  Activity,
+  ArrowUpRight,
+  BookOpen,
+  Boxes,
+  CircleHelp,
+  Cloud,
+  Database,
+  HardDrive,
+  RefreshCw,
+  X,
+} from 'lucide-react'
+import type { ApiSuccess, HealthReport, ServiceKey } from '@hos/contracts'
+
+const services = [
+  { key: 'api', title: '应用接口', description: '处理前端请求与业务数据', icon: Boxes },
+  {
+    key: 'database',
+    title: '关系数据库',
+    description: '检查数据库连接和四种固定角色',
+    icon: Database,
+  },
+  { key: 'cache', title: '缓存服务', description: '验证缓存认证与连接响应', icon: HardDrive },
+  { key: 'storage', title: '对象存储', description: '检查文件服务是否就绪', icon: Cloud },
+] as const
+
+export default function Home() {
+  const [report, setReport] = useState<HealthReport | null>(null)
+  const [checking, setChecking] = useState(true)
+  const [sequence, setSequence] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 8000)
+    let active = true
+    async function loadStatus() {
+      try {
+        const response = await fetch('/api/v1/health', {
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error()
+        const { data }: ApiSuccess<HealthReport> = await response.json()
+        if (active) setReport(data)
+      } catch {
+        if (active) setReport(null)
+      } finally {
+        clearTimeout(timeout)
+        if (active) setChecking(false)
+      }
+    }
+    void loadStatus()
+    return () => {
+      active = false
+      clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [sequence])
+
+  function status(key: ServiceKey) {
+    if (checking) return '检查中'
+    if (!report) return key === 'api' ? '连接失败' : '未检测'
+    return report.services[key] ? '正常' : '未就绪'
+  }
+
+  const ready = services.filter((item) => report?.services[item.key]).length
+  return (
+    <>
+      <header className="border-b border-slate-200 bg-white">
+        <div className="wrap flex h-18 items-center justify-between">
+          <div className="flex items-center gap-3 text-xl font-bold tracking-tight">
+            <span className="brand">
+              <Activity strokeWidth={2.6} size={26} />
+            </span>
+            智慧医院
+          </div>
+          <a
+            className="flex items-center gap-2 text-sm font-medium text-teal-800 hover:underline"
+            href="/api/docs"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <BookOpen size={17} />
+            接口文档
+            <ArrowUpRight size={16} />
+          </a>
+        </div>
+      </header>
+      <div className="wrap py-10 sm:py-16">
+        <div className="mb-7 flex flex-wrap items-end justify-between gap-5">
+          <div>
+            <p className="mb-2 text-sm font-semibold tracking-wider text-teal-700">本地开发环境</p>
+            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">系统运行概览</h1>
+          </div>
+          <button
+            className="refresh"
+            disabled={checking}
+            onClick={() => {
+              setChecking(true)
+              setSequence((n) => n + 1)
+            }}
+          >
+            <RefreshCw size={16} className={checking ? 'animate-spin' : ''} />
+            重新检查
+          </button>
+        </div>
+        <section
+          className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          aria-label="基础服务"
+          aria-live="polite"
+        >
+          <div className="flex items-center justify-between gap-4 bg-teal-50/80 px-5 py-6 sm:px-8">
+            <div>
+              <h2 className="text-lg font-semibold">
+                {checking
+                  ? '正在检查服务'
+                  : !report
+                    ? '应用接口连接失败'
+                    : ready === services.length
+                      ? '所有服务正常'
+                      : '部分服务未就绪'}
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                {report
+                  ? '上次检查时间 ' + new Date(report.checkedAt).toLocaleTimeString('zh-CN')
+                  : checking
+                    ? '正在获取运行状态'
+                    : '请确认后端服务已启动'}
+              </p>
+            </div>
+            <div className="text-right">
+              <span className="text-3xl font-bold text-teal-800">{checking ? '–' : ready}</span>
+              <span className="ml-1 text-slate-600">/ 4</span>
+              <div className="text-xs text-slate-600">已就绪</div>
+            </div>
+          </div>
+          <ul className="divide-y divide-slate-100 px-5 sm:px-8">
+            {services.map(({ key, title, description, icon: Icon }) => (
+              <li key={key} className="flex items-center gap-3 py-5 sm:gap-5">
+                <div className="rounded-xl bg-slate-100 p-3 text-slate-600">
+                  <Icon size={22} />
+                </div>
+                <div className="flex-1">
+                  <h3 className="font-semibold">{title}</h3>
+                  <p className="mt-1 text-sm text-slate-500">{description}</p>
+                </div>
+                <span className="status" data-state={status(key)}>
+                  {status(key)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <Dialog.Root>
+          <Dialog.Trigger className="mt-5 inline-flex items-center gap-2 text-sm text-slate-600 hover:text-teal-800">
+            <CircleHelp size={16} />
+            服务未就绪时如何处理？
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 bg-slate-900/40" />
+            <Dialog.Content className="fixed top-1/2 left-1/2 w-[min(90vw,430px)] -translate-1/2 rounded-2xl bg-white p-7 shadow-xl">
+              <Dialog.Title className="text-xl font-bold">连接检查</Dialog.Title>
+              <Dialog.Description className="mt-4 leading-7 text-slate-600">
+                先确认容器服务已启动，再检查数据库迁移及角色初始化结果。若应用接口连接失败，请检查后端进程和端口配置。恢复后点击“重新检查”。
+              </Dialog.Description>
+              <Dialog.Close
+                aria-label="关闭"
+                className="absolute top-6 right-6 rounded p-1 hover:bg-slate-100"
+              >
+                <X size={20} />
+              </Dialog.Close>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
+    </>
+  )
+}

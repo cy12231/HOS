@@ -1,0 +1,51 @@
+.wrap {
+  width: min(92%, 920px);
+  margin-inline: auto;
+}
+.brand,
+.refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #007e78;
+  color: white;
+  border-radius: 10px;
+}
+.brand {
+  width: 40px;
+  height: 40px;
+}
+.refresh {
+  gap: 8px;
+  padding: 11px 18px;
+  font-size: 14px;
+}
+.refresh:hover {
+  background: #006963;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  padding: 6px 12px;
+  color: #526379;
+  background: #f1f5f9;
+  font-size: 13px;
+}
+.status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status[data-state='正常'] {
+  background: #dcf9ef;
+  color: #007660;
+}
+.status[data-state='未就绪'],
+.status[data-state='连接失败'] {
+  background: #fff4dc;
+  color: #935909;
+}

@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "paths": { "@hos/contracts": ["./packages/contracts/index.d.ts"] },
+    "target": "ES2022",
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "noUncheckedIndexedAccess": true
+  }
+}
