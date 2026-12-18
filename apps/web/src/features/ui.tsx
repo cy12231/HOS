@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { passwordError, validPassword } from '../../../../packages/contracts/password.cjs'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronLeft, ChevronRight, Inbox, Search, X, type LucideIcon } from 'lucide-react'
-import { useHospital, type User } from './model'
+import { Context, type User } from './model'
 
 export function Avatar({ user }: { user: User }) {
   if (user.photo < 0) return <span className="portrait initials">{user.name.slice(-2)}</span>
@@ -91,7 +91,7 @@ export type Field = {
   options?: Option[]
   multiple?: string[]
   optional?: boolean
-  type?: 'date' | 'time' | 'number' | 'textarea' | 'tel' | 'password'
+  type?: 'date' | 'time' | 'datetime-local' | 'number' | 'textarea' | 'tel' | 'password'
   placeholder?: string
   readOnly?: boolean
 }
@@ -136,7 +136,7 @@ export function Editor({
             form[f.name] = f.type === 'password' ? raw : raw.trim()
             if (!f.optional && !form[f.name]) return setError('请填写或选择' + (f.label ?? f.name))
             if (f.type === 'password' && !validPassword(raw)) return setError(passwordError)
-            if (f.type === 'number' && Number(form[f.name]) <= 0)
+            if (f.type === 'number' && form[f.name] && Number(form[f.name]) <= 0)
               return setError((f.label ?? f.name) + '必须大于零')
           }
           if (saving) return
@@ -263,8 +263,8 @@ export function Table({
   onPageChange?: (id: string) => void
   remote?: { page: number; total: number; turn: (page: number) => void }
 }) {
-  const { data } = useHospital()
-  const size = limit ?? Number(data.settings.每页条数)
+  const workspace = useContext(Context)
+  const size = limit ?? Number(workspace?.data.settings.每页条数 ?? 6)
   const [index, setIndex] = useState(0)
   const count = remote?.total ?? rows.length
   const total = Math.max(1, Math.ceil(count / size))

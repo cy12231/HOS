@@ -2,24 +2,26 @@
   "name": "@hos/api",
   "private": true,
   "scripts": {
-    "dev": "node --env-file=../../.env --watch --import tsx src/main.ts",
+    "dev": "node ../../scripts/api-dev.mjs",
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file=../../.env dist/main.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@prisma/client": "6.19.3",
     "@nestjs/common": "11.1.28",
     "@nestjs/core": "11.1.28",
     "@nestjs/platform-express": "11.1.28",
     "@nestjs/swagger": "11.4.6",
+    "@prisma/client": "6.19.3",
+    "ioredis": "5.11.1",
+    "minio": "8.0.7",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.1"
   },
   "devDependencies": {
     "@types/express": "5.0.6",
     "@types/node": "24.13.3",
-    "typescript": "5.9.3",
-    "tsx": "4.23.15"
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
   }
 }

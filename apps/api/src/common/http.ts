@@ -28,6 +28,7 @@ const errors: Record<number, [string, string]> = {
   403: ['ACTION_FORBIDDEN', '无权执行此操作'],
   404: ['RESOURCE_NOT_FOUND', '请求的资源不存在'],
   409: ['CONFLICT', '数据已变更，请刷新后重试'],
+  413: ['FILE_TOO_LARGE', '上传文件不能超过 5 兆字节'],
   429: ['RATE_LIMITED', '操作过于频繁，请稍后重试'],
   503: ['SERVICE_UNAVAILABLE', '服务暂时不可用'],
 }

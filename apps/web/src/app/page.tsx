@@ -43,16 +43,36 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { Context, today, type Data, type Patient, type Result } from '../features/model'
-import { ApiError, request } from '../features/api'
+import { Context, type Data } from '../features/model'
+import { ApiError, loadWorkspace, request } from '../features/api'
 import { Avatar, Modal, Editor } from '../features/ui'
 import Admin from '../features/admin'
 import Department from '../features/department'
 import Doctor from '../features/doctor'
+import Cashier, { cashierMenus } from '../features/cashier'
+import { CreditCard, ReceiptText, Undo2 } from 'lucide-react'
 import Nursing from '../features/nursing'
 import MonitorPage from '../features/monitor'
 
 const icons: Record<string, LucideIcon> = {
+  收费工作台: LayoutDashboard,
+  挂号管理: CalendarDays,
+  门诊收费: CreditCard,
+  收费记录: ReceiptText,
+  退费管理: Undo2,
+  票据管理: FileText,
+  日结对账: BarChart3,
+  患者管理: IdCard,
+  收费项目: ClipboardList,
+  收费窗口: Building2,
+  财务监管: BarChart3,
+  门诊出诊: CalendarDays,
+  号源管理: ClipboardCheck,
+  我的出诊: CalendarDays,
+  诊断管理: Stethoscope,
+  患者报到: IdCard,
+  候诊管理: Users,
+  护理患者: FolderHeart,
   系统概览: LayoutDashboard,
   医院管理: Hospital,
   科室管理: Network,
@@ -92,7 +112,15 @@ function Logo() {
   )
 }
 
-function Login({ onLogin, message }: { onLogin: () => Promise<void>; message: string }) {
+function Login({
+  onLogin,
+  message,
+  reconnect,
+}: {
+  onLogin: () => Promise<void>
+  message: string
+  reconnect?: () => Promise<void>
+}) {
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const upgrade = needsPasswordUpgrade(password)
@@ -102,7 +130,7 @@ function Login({ onLogin, message }: { onLogin: () => Promise<void>; message: st
   useEffect(() => {
     request<{ demo: boolean }>('/auth/mode')
       .then((v) => setDemo(v.demo))
-      .catch(() => setError('后台服务暂不可用'))
+      .catch(() => setDemo(null))
   }, [])
   return (
     <main className="login">
@@ -124,6 +152,7 @@ function Login({ onLogin, message }: { onLogin: () => Promise<void>; message: st
               password,
               newPassword,
             })
+            setPassword('')
             await onLogin()
           } catch (e) {
             setError(e instanceof ApiError ? e.message : '登录失败，请检查服务连接')
@@ -134,6 +163,10 @@ function Login({ onLogin, message }: { onLogin: () => Promise<void>; message: st
       >
         <Logo />
         <h1>登录工作台</h1>
+        <div className="portal-tabs">
+          <strong>职工登录</strong>
+          <a href="/patient">患者登录</a>
+        </div>
         <label>
           工号
           <input
@@ -183,6 +216,24 @@ function Login({ onLogin, message }: { onLogin: () => Promise<void>; message: st
           </>
         )}
         {(error || message) && <p role="alert">{error || message}</p>}
+        {reconnect && (
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              setError('')
+              try {
+                await reconnect()
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            重新加载工作区
+          </button>
+        )}
         <button disabled={busy} className="primary">
           {busy ? '登录中…' : upgrade ? '更新密码并登录' : '登录'}
         </button>
@@ -201,6 +252,8 @@ function Login({ onLogin, message }: { onLogin: () => Promise<void>; message: st
                 '10032': '呼吸内科主任',
                 '10021': '跨科医生',
                 '10022': '护士',
+                '10026': '接班护士',
+                '20001': '收费员',
               }).map(([id, title]) => (
                 <button
                   type="button"
@@ -237,79 +290,39 @@ export default function Home() {
   const [ready, setReady] = useState(false)
   const generation = useRef(0)
   const channel = useRef<BroadcastChannel | null>(null)
-  async function reload() {
+  const workspaceRequest = useRef<AbortController | null>(null)
+  const [canReconnect, setCanReconnect] = useState(false)
+  async function reload(afterLogin = false) {
+    workspaceRequest.current?.abort()
+    const controller = new AbortController()
+    workspaceRequest.current = controller
     const id = ++generation.current
     try {
-      const next = await request<Data>('/me')
-      next.patients = []
-      next.entries = []
-      if (['医生', '护士'].includes(next.user.role)) {
-        let page = 1
-        let total = 0
-        do {
-          const list = await request<Result<Patient>>(
-            '/patients?view=queue&from=' +
-              today() +
-              '&to=' +
-              today() +
-              '&pageSize=100&page=' +
-              page,
-            next,
-          )
-          next.patients.push(
-            ...list.items.map((p) => ({
-              ...p,
-              record: { 主诉: '', 现病史: '', 既往史: '', 过敏史: '', 诊断: '' },
-            })),
-          )
-          total = list.total
-          if (!list.items.length) break
-          page++
-        } while (next.patients.length < total)
-      }
-      if (next.demo && next.user.role === '护士') {
-        next.entries = next.patients.flatMap((p, i) => {
-          const entry = { patient: p.id, time: p.time, author: next.user.id }
-          const task = {
-            ...entry,
-            id: 'task-' + p.id,
-            kind: '护理任务',
-            content: '护理评估',
-            status: p.care === '已完成' ? '已完成' : '待执行',
-          }
-          return i < 2
-            ? [
-                task,
-                {
-                  ...entry,
-                  id: 'order-' + p.id,
-                  kind: '医嘱',
-                  author: p.doctor,
-                  content: '记录生命体征',
-                  status: '待执行',
-                },
-              ]
-            : [task]
-        })
-      }
+      const next = await loadWorkspace(controller.signal)
       if (id === generation.current) {
         setData(next)
         setMessage('')
+        setCanReconnect(false)
+        return true
       }
     } catch (e) {
       if (id === generation.current) {
         setData(null)
+        const needLogin = e instanceof ApiError && e.status === 401
+        setCanReconnect(!needLogin)
+        const detail = e instanceof ApiError ? e.message : '请检查服务连接后重试。'
         setMessage(
-          e instanceof ApiError
-            ? e.status === 401
-              ? ''
-              : e.message
-            : '工作区加载失败，请检查服务连接',
+          needLogin
+            ? afterLogin
+              ? '登录会话未生效，请检查浏览器是否允许本网站使用 Cookie。'
+              : ''
+            : (afterLogin ? '登录已通过，工作区加载失败。' : '工作区加载失败。') + detail,
         )
       }
     } finally {
       if (id === generation.current) setReady(true)
     }
+    return false
   }
   const [route, setRequested] = useState('')
   const [drawer, setDrawer] = useState(false)
@@ -323,7 +336,8 @@ export default function Home() {
       ? route.slice('科室排班/'.length).split('/')
       : []
   const requested = scheduleDept ? '科室排班' : route
-  const links = data?.permissions ?? []
+  const links =
+    user?.role === '收费员' ? cashierMenus(data?.permissions ?? []) : (data?.permissions ?? [])
   const page = links.includes(requested) ? requested : (links[0] ?? '')
   useEffect(() => {
     const update = () => {
@@ -346,6 +360,7 @@ export default function Home() {
     window.addEventListener('hashchange', update)
     return () => {
       generation.current++
+      workspaceRequest.current?.abort()
       bus.close()
       window.removeEventListener('hos:refresh', refresh)
       window.removeEventListener('hashchange', update)
@@ -372,10 +387,16 @@ export default function Home() {
       <>
         <Login
           message={message}
+          reconnect={
+            canReconnect
+              ? async () => {
+                  await reload()
+                }
+              : undefined
+          }
           onLogin={async () => {
             go('')
-            await reload()
-            channel.current?.postMessage('login')
+            if (await reload(true)) channel.current?.postMessage('login')
           }}
         />
         {toast && (
@@ -388,6 +409,8 @@ export default function Home() {
   const source = data
   function endSession(notice = '') {
     generation.current++
+    workspaceRequest.current?.abort()
+    setCanReconnect(false)
     setData(null)
     setRead(false)
     setMessage('')
@@ -395,9 +418,16 @@ export default function Home() {
     go('登录')
     channel.current?.postMessage('logout')
   }
-  async function save(path: string, method: string, body: unknown, success: string) {
+  async function save(path: string, method: string, body: unknown, success: string, key?: string) {
     const version = generation.current
-    const result = await request<{ signedOut?: boolean }>(path, source, method, body)
+    const result = await request<{ signedOut?: boolean }>(
+      path,
+      source,
+      method,
+      body,
+      undefined,
+      key,
+    )
     if (version !== generation.current) return
     if (result?.signedOut) return endSession(success)
     await reload()
@@ -407,22 +437,13 @@ export default function Home() {
   }
   const current = user
   const deptName = (id: string) => data.departments.find((d) => d.id === id)?.name ?? '全院'
-  const person = (id: string) =>
-    data.users.find((u) => u.id === id)?.name ??
-    data.patients.find((p) => p.doctor === id)?.doctorName ??
-    id
+  const person = (id: string) => data.users.find((u) => u.id === id)?.name ?? id
   const staff = data.users.filter(
     (u) => u.dept === current.dept || u.otherDepts?.includes(current.dept),
   )
-  const patients = data.patients
-  const entries = data.entries
-  function commit(patch: Partial<Data>, message: string) {
-    setData((prev) => (prev ? { ...prev, ...patch } : prev))
-    setToast(message + '（本次演示）')
-  }
   const allowed = (name: string) => links.includes(name)
   const screens = { 超级管理员: Admin, 科室主任: Department, 医生: Doctor, 护士: Nursing }
-  const Screen = screens[current.role]
+  const Screen = current.role === '收费员' ? Cashier : screens[current.role]
   const toggle = () =>
     window.matchMedia('(max-width: 880px)').matches ? setDrawer(!drawer) : setCollapsed(!collapsed)
   return (
@@ -434,9 +455,6 @@ export default function Home() {
         scheduleDept,
         scheduleStaff,
         staff,
-        patients,
-        entries,
-        commit,
         save,
         notify: setToast,
         allowed,
@@ -465,7 +483,9 @@ export default function Home() {
                   onClick={() => go(item)}
                 >
                   <Icon />
-                  <span>{item}</span>
+                  <span>
+                    {item === '交接班' ? '护理交接班' : item === '患者档案' ? '患者管理' : item}
+                  </span>
                 </button>
               )
             })}
@@ -549,7 +569,7 @@ export default function Home() {
           </header>
           <main key={user.id + user.dept + page} className="content">
             {['医生', '护士'].includes(user.role) && page !== '患者档案' && (
-              <p className="filters">诊疗与护理录入仅供演示，刷新或切换科室后将清空。</p>
+              <p className="filters">仅供模拟数据测试。切换页面或科室前，请先保存当前录入。</p>
             )}
             {requested && requested !== '登录' && !links.includes(requested) ? (
               <p role="alert">无权访问该页面，请从导航中选择其他功能。</p>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useId } from 'react'
 import {
   ArrowRight,
   CalendarDays,
@@ -32,7 +32,17 @@ import {
 } from './ui'
 import { useList, useQuery } from './api'
 
-type Member = User & { validFrom: string; validUntil: string; enabled: boolean }
+import { Action } from './outpatient'
+import { Triage } from './triage'
+import Slots from './slots'
+type Member = User & {
+  intro: string
+  triage: boolean
+  examAllowed: boolean
+  validFrom: string
+  validUntil: string
+  enabled: boolean
+}
 function Personnel() {
   const { user, save } = useHospital()
   const [keyword, search] = useState(''),
@@ -74,9 +84,43 @@ function Personnel() {
                       : u.validUntil && u.validUntil < today()
                         ? '已到期'
                         : '启用',
-                <button key="edit" className="link" onClick={() => setEdit(u)}>
-                  调整任职
-                </button>,
+                <div key="edit" className="row">
+                  <button className="link" onClick={() => setEdit(u)}>
+                    调整任职
+                  </button>
+                  <Action
+                    name={u.role === '医生' ? '出诊资料' : '护理授权'}
+                    path="qualify"
+                    description={u.name + ' · ' + u.id}
+                    body={{ login: u.id, expectedVersion: u.version }}
+                    fields={
+                      u.role === '医生'
+                        ? [
+                            {
+                              name: 'intro',
+                              label: '出诊简介',
+                              type: 'textarea',
+                              value: u.intro,
+                              optional: true,
+                            },
+                          ]
+                        : [
+                            {
+                              name: 'triage',
+                              label: '患者报到及候诊管理',
+                              options: ['关闭', '开启'],
+                              value: u.triage ? '开启' : '关闭',
+                            },
+                            {
+                              name: 'examAllowed',
+                              label: '检查执行',
+                              options: ['关闭', '开启'],
+                              value: u.examAllowed ? '开启' : '关闭',
+                            },
+                          ]
+                    }
+                  />
+                </div>,
               ],
             }))}
           />
@@ -117,6 +161,13 @@ function Personnel() {
 }
 
 type Report = {
+  shifts: Record<string, number> | null
+  bookings: number
+  remaining: number
+  registered: number
+  usage: number | null
+  absent: number
+  bookingTrend: { day: string; count: number }[]
   total: number
   seen: number
   waiting: number
@@ -126,6 +177,7 @@ type Report = {
 }
 function Trend({ trend }: { trend: Report['trend'] }) {
   const [active, setActive] = useState<number | null>(null)
+  const gradient = useId()
   const days = trend.length
   const points = trend.map((p) => ({ label: p.day.slice(5).replace('-', '/'), value: p.count }))
   const max = Math.max(10, Math.ceil(Math.max(...points.map((p) => p.value)) / 5) * 5)
@@ -141,12 +193,12 @@ function Trend({ trend }: { trend: Report['trend'] }) {
       ))}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
         <defs>
-          <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#03b7a0" stopOpacity=".26" />
             <stop offset="100%" stopColor="#03b7a0" stopOpacity=".015" />
           </linearGradient>
         </defs>
-        <polygon points={'5,94 ' + coordinates + ' 95,94'} fill="url(#fill)" />
+        <polygon points={'5,94 ' + coordinates + ' 95,94'} fill={'url(#' + gradient + ')'} />
         <polyline
           points={coordinates}
           fill="none"
@@ -439,7 +491,8 @@ function PatientDetail({ visit, close }: { visit: Patient; close: () => void }) 
       ) : value ? (
         <>
           <div className="summary">
-            {value.name} · {value.sex} · {value.age} 岁 · 患者号 {value.patientNo}
+            {value.name} · {value.sex} · {value.age === null ? '年龄未填' : value.age + ' 岁'} ·
+            患者号 {value.patientNo}
           </div>
           <p>
             本次就诊 {value.id} · {value.doctorName} · {value.care}
@@ -471,6 +524,8 @@ export function Patients() {
   const [from, setFrom] = useState(''),
     [to, setTo] = useState('')
   const [detail, setDetail] = useState<Patient | null>(null)
+  const { staff } = useHospital()
+  const nursing = page === '护理工作台' || page === '护理患者'
   const supervision = page === '业务监管'
   const { rows, remote, error, loading } = useList<Patient>('/patients', {
     keyword,
@@ -480,7 +535,8 @@ export function Patients() {
   })
   return (
     <>
-      <Title>{page}</Title>
+      <Title>{page === '患者档案' ? '患者管理' : page}</Title>
+      {page === '科室患者' && <Triage embedded />}
       <section className="panel">
         <div className="filters">
           <SearchBox value={keyword} onChange={search} placeholder="姓名、患者号或就诊号" />
@@ -533,6 +589,9 @@ export function Patients() {
               '就诊时间',
               '医生',
               '接诊进度',
+              ...(supervision ? ['检查与处方'] : []),
+              ...(nursing ? ['挂号费'] : []),
+              ...(nursing ? ['护理进度'] : []),
               supervision ? '护理进度' : '操作',
             ]}
             rows={rows.map((p) => ({
@@ -543,13 +602,40 @@ export function Patients() {
                 p.id,
                 p.day + ' ' + p.time,
                 p.doctorName,
-                <Badge key="state" value={p.seen ? '已接诊' : '候诊中'} />,
+                <Badge
+                  key="state"
+                  value={
+                    p.finishedAt ? '已完成' : p.seen ? '已接诊' : p.calledAt ? '已叫号' : '候诊中'
+                  }
+                />,
+                ...(supervision ? [p.progress || '—'] : []),
+                ...(nursing ? [p.payment || '未关联'] : []),
+                ...(nursing ? [<Badge key="progress" value={p.care} />] : []),
                 supervision ? (
                   <Badge key="care" value={p.care} />
                 ) : (
-                  <button key="detail" className="link" onClick={() => setDetail(p)}>
-                    查看详情
-                  </button>
+                  <div key="detail" className="row">
+                    {page === '科室患者' && p.care === '待分配' && !p.finishedAt && (
+                      <Action
+                        name="指派护士"
+                        path="/outpatient/assign"
+                        body={{ number: p.id }}
+                        description={p.name + ' · ' + p.id}
+                        fields={[
+                          {
+                            name: 'login',
+                            label: '责任护士',
+                            options: staff
+                              .filter((s) => s.role === '护士')
+                              .map((s) => ({ value: s.id, label: s.name + ' · ' + s.id })),
+                          },
+                        ]}
+                      />
+                    )}
+                    <button className="link" onClick={() => setDetail(p)}>
+                      查看详情
+                    </button>
+                  </div>
                 ),
               ],
             }))}
@@ -625,12 +711,33 @@ function Overview() {
         <>
           <Metrics
             items={[
-              [overview ? '今日就诊次数' : '就诊次数', value.total, Stethoscope, 'aqua'],
-              ['患者人数（去重）', value.patients, UsersRound, 'blue'],
+              [
+                overview ? '今日挂号人数' : '挂号次数',
+                overview ? value.bookings : value.registered,
+                Stethoscope,
+                'aqua',
+              ],
+              ['剩余号源', value.remaining, UsersRound, 'blue'],
               ['已接诊次数', value.seen, Users, 'green'],
               ['候诊次数', value.waiting, HeartPulse, 'orange'],
             ]}
           />
+          <section className="panel">
+            <div className="row between">
+              <h2>{overview ? '近七日' : '所选时段'}挂号趋势（次）</h2>
+              <span>
+                号源利用率 {value.usage}% 爽约率 {value.absent}%
+              </span>
+            </div>
+            {value.shifts && (
+              <p className="check-row">
+                {overview ? '今日' : '所选时段'}排班人次{' '}
+                {['早班', '中班', '晚班'].map((k) => k + ' ' + (value.shifts?.[k] ?? 0)).join(' ')}{' '}
+                就诊患者 {value.patients} 人（去重）
+              </p>
+            )}
+            <Trend trend={value.bookingTrend} />
+          </section>
           <div className={overview && allowed('科室排班') ? 'split' : 'single'}>
             <section className="panel">
               <h2>{overview ? '近七日' : '所选时段'}接诊趋势（次）</h2>
@@ -655,6 +762,7 @@ function Overview() {
 }
 export default function Department() {
   const { page } = useHospital()
+  if (page === '门诊出诊' || page === '号源管理') return <Slots />
   if (page === '科室人员') return <Personnel />
   if (page === '科室排班') return <Schedule />
   if (page === '科室患者' || page === '业务监管') return <Patients />

@@ -8,6 +8,7 @@ try {
     SUPER_ADMIN: '超级管理员',
     DEPARTMENT_DIRECTOR: '科室主任',
     DOCTOR: '医生',
+    CASHIER: '收费员',
     NURSE: '护士',
   })
   const [access] = await db.$queryRaw`
@@ -20,9 +21,32 @@ try {
     db.user.count({ where: { active: true, role: 'SUPER_ADMIN' } }),
   ])
   assert.ok(hospitals > 0, '医院信息尚未初始化')
-  assert.equal(policies, 4, '四类角色权限配置不完整')
+  assert.equal(policies, 5, '五类角色权限配置不完整')
   assert.ok(admins > 0, '缺少启用的管理员账号')
+  await db.audit.findFirst({ select: { requestId: true } })
+  await db.reportAttachment.count()
+  const [attachments] = await db.$queryRaw`
+    SELECT has_table_privilege(current_user, 'report_attachments', 'INSERT') AS upload,
+      has_table_privilege(current_user, 'report_attachments', 'UPDATE, DELETE, TRUNCATE') AS overwrite
+  `
+  assert.ok(attachments.upload && !attachments.overwrite, '报告附件写入权限异常')
   await db.session.count()
+  await db.clinicSlot.count()
+  await db.bill.count()
+  await db.portalSession.count()
+  await db.refund.count()
+  await db.printLog.count()
+  await db.recordVersion.count()
+  await db.clinicalEntry.count()
+  await db.orderExecution.count()
+  await db.prescriptionItem.count()
+  await db.clinicalReceipt.count()
+  const [clinical] = await db.$queryRaw`
+    SELECT has_column_privilege(current_user, 'clinical_entries', 'status', 'UPDATE') AS transition,
+      has_column_privilege(current_user, 'clinical_entries', 'content', 'UPDATE') AS overwrite,
+      has_table_privilege(current_user, 'record_versions', 'UPDATE, DELETE') AS rewrite
+  `
+  assert.ok(clinical.transition && !clinical.overwrite && !clinical.rewrite, '医疗记录写入权限异常')
   console.log('数据库连接、业务表、角色、权限与管理员账号验证通过。')
 } catch (error) {
   console.error(

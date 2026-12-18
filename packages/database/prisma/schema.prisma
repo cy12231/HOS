@@ -12,6 +12,7 @@ enum RoleCode {
   DEPARTMENT_DIRECTOR
   DOCTOR
   NURSE
+  CASHIER
 }
 
 model Role {
@@ -24,50 +25,61 @@ model Role {
 }
 
 model Hospital {
-  id          String       @id @default(uuid()) @db.Uuid
-  name        String
-  address     String
-  phone       String
-  notice      String
-  pageSize    Int          @default(6)
-  timeout     Int          @default(30)
-  version     Int          @default(1)
-  departments Department[]
-  patients    Patient[]
+  checkInMinutes Int          @default(30)
+  holdMinutes    Int          @default(15)
+  id             String       @id @default(uuid()) @db.Uuid
+  name           String
+  address        String
+  phone          String
+  notice         String
+  pageSize       Int          @default(6)
+  timeout        Int          @default(30)
+  version        Int          @default(1)
+  departments    Department[]
+  patients       Patient[]
 
   @@map("hospitals")
 }
 
 model Department {
-  id         String       @id @default(uuid()) @db.Uuid
-  code       String       @unique
-  name       String
-  location   String
-  active     Boolean      @default(true)
-  version    Int          @default(1)
-  hospitalId String       @db.Uuid
-  hospital   Hospital     @relation(fields: [hospitalId], references: [id])
-  members    Membership[]
-  sessions   Session[]
-  encounters Encounter[]
+  windows       CashWindow[]
+  bills         Bill[]
+  clinicEnabled Boolean      @default(true)
+  id            String       @id @default(uuid()) @db.Uuid
+  code          String       @unique
+  name          String
+  location      String
+  active        Boolean      @default(true)
+  version       Int          @default(1)
+  hospitalId    String       @db.Uuid
+  hospital      Hospital     @relation(fields: [hospitalId], references: [id])
+  members       Membership[]
+  sessions      Session[]
+  encounters    Encounter[]
 
   @@unique([hospitalId, name])
   @@map("departments")
 }
 
 model User {
-  id           String       @id @default(uuid()) @db.Uuid
-  login        String       @unique
-  passwordHash String
-  name         String
-  phone        String       @default("")
-  photo        Int          @default(-1)
-  active       Boolean      @default(true)
-  version      Int          @default(1)
-  role         RoleCode
-  identity     Role         @relation(fields: [role], references: [code])
-  members      Membership[]
-  sessions     Session[]
+  consultations ConsultationCharge[]
+  windows       CashWindow[]
+  id            String               @id @default(uuid()) @db.Uuid
+  login         String               @unique
+  passwordHash  String
+  name          String
+  phone         String               @default("")
+  photo         Int                  @default(-1)
+  active        Boolean              @default(true)
+  version       Int                  @default(1)
+  role          RoleCode
+  identity      Role                 @relation(fields: [role], references: [code])
+  members       Membership[]
+  sessions      Session[]
+  revisions     RecordVersion[]
+  authored      ClinicalEntry[]      @relation("author")
+  assigned      ClinicalEntry[]      @relation("assignee")
+  executions    OrderExecution[]
 
   @@map("users")
 }
@@ -82,6 +94,10 @@ model Policy {
 }
 
 model Membership {
+  slots        ClinicSlot[]
+  intro        String           @default("")
+  triage       Boolean          @default(false)
+  examAllowed  Boolean          @default(false)
   userId       String           @db.Uuid
   departmentId String           @db.Uuid
   user         User             @relation(fields: [userId], references: [id])
@@ -114,13 +130,14 @@ model Session {
 }
 
 model Schedule {
-  id           String     @id @default(uuid()) @db.Uuid
-  userId       String     @db.Uuid
-  departmentId String     @db.Uuid
-  member       Membership @relation(fields: [userId, departmentId], references: [userId, departmentId])
+  slots        ClinicSlot[]
+  id           String       @id @default(uuid()) @db.Uuid
+  userId       String       @db.Uuid
+  departmentId String       @db.Uuid
+  member       Membership   @relation(fields: [userId, departmentId], references: [userId, departmentId])
   day          String
   period       String
-  version      Int        @default(1)
+  version      Int          @default(1)
 
   @@unique([userId, day])
   @@index([departmentId, day])
@@ -128,31 +145,53 @@ model Schedule {
 }
 
 model Patient {
-  id         String      @id @default(uuid()) @db.Uuid
-  hospitalId String      @db.Uuid
-  hospital   Hospital    @relation(fields: [hospitalId], references: [id])
-  number     String
-  name       String
-  sex        String
-  age        Int
-  encounters Encounter[]
+  birthDate     String?
+  documentType  String?
+  documentHash  String?
+  identity      String?
+  phoneTail     String?
+  activation    Activation?
+  registrations Registration[]
+  bills         Bill[]
+  events        PatientEvent[]
+  account       PortalAccount?
+  id            String         @id @default(uuid()) @db.Uuid
+  hospitalId    String         @db.Uuid
+  hospital      Hospital       @relation(fields: [hospitalId], references: [id])
+  number        String
+  name          String
+  sex           String
+  age           Int?
+  encounters    Encounter[]
 
+  @@unique([hospitalId, documentHash])
   @@unique([hospitalId, number])
   @@map("patients")
 }
 
 model Encounter {
-  id           String           @id @default(uuid()) @db.Uuid
-  number       String           @unique
-  patientId    String           @db.Uuid
-  patient      Patient          @relation(fields: [patientId], references: [id])
-  departmentId String           @db.Uuid
-  department   Department       @relation(fields: [departmentId], references: [id])
-  doctorId     String           @db.Uuid
-  doctor       Membership       @relation(fields: [doctorId, departmentId], references: [userId, departmentId])
-  startedAt    DateTime         @db.Timestamptz(3)
-  seen         Boolean          @default(false)
-  care         CareAssignment[]
+  consultations  ConsultationCharge[]
+  registrationId String?              @unique @db.Uuid
+  registration   Registration?        @relation(fields: [registrationId], references: [id])
+  calledAt       DateTime?            @db.Timestamptz(3)
+  finishedAt     DateTime?            @db.Timestamptz(3)
+  cancelledAt    DateTime?            @db.Timestamptz(3)
+  releases       Release[]
+  id             String               @id @default(uuid()) @db.Uuid
+  number         String               @unique
+  patientId      String               @db.Uuid
+  patient        Patient              @relation(fields: [patientId], references: [id])
+  departmentId   String               @db.Uuid
+  department     Department           @relation(fields: [departmentId], references: [id])
+  doctorId       String               @db.Uuid
+  doctor         Membership           @relation(fields: [doctorId, departmentId], references: [userId, departmentId])
+  startedAt      DateTime             @db.Timestamptz(3)
+  seen           Boolean              @default(false)
+  acceptedAt     DateTime?            @db.Timestamptz(3)
+  recordVersion  Int                  @default(0)
+  revisions      RecordVersion[]
+  entries        ClinicalEntry[]
+  care           CareAssignment[]
 
   @@unique([id, departmentId])
   @@index([departmentId, startedAt, id])
@@ -175,16 +214,412 @@ model CareAssignment {
 }
 
 model Audit {
-  id     String    @id @default(uuid()) @db.Uuid
-  actor  String
-  role   RoleCode?
-  dept   String
-  action String
-  target String
-  result String
-  time   DateTime  @default(now()) @db.Timestamptz(3)
+  requestId String?
+  id        String    @id @default(uuid()) @db.Uuid
+  actor     String
+  role      RoleCode?
+  dept      String
+  action    String
+  target    String
+  result    String
+  time      DateTime  @default(now()) @db.Timestamptz(3)
 
+  @@index([requestId])
+  @@index([action, time])
+  @@index([dept, time])
   @@index([actor, time])
   @@index([target, time])
   @@map("audit_logs")
+}
+
+// 一次就诊对应一份病历，门诊记录和诊断随正文一起追加版本。
+model RecordVersion {
+  encounterId String    @db.Uuid
+  encounter   Encounter @relation(fields: [encounterId], references: [id])
+  version     Int
+  authorId    String    @db.Uuid
+  author      User      @relation(fields: [authorId], references: [id])
+  submitted   Boolean
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  complaint   String
+  present     String
+  past        String
+  allergies   String
+  diagnosis   String
+  note        String
+  reason      String
+
+  @@id([encounterId, version])
+  @@map("record_versions")
+}
+
+enum ClinicalKind {
+  ORDER
+  EXAM
+  PRESCRIPTION
+  TASK
+  VITAL
+  STATUS
+  NURSING
+  INCIDENT
+  HANDOVER
+}
+
+model ClinicalEntry {
+  bill        Bill?
+  id          String             @id @default(uuid()) @db.Uuid
+  encounterId String             @db.Uuid
+  encounter   Encounter          @relation(fields: [encounterId], references: [id])
+  kind        ClinicalKind
+  authorId    String             @db.Uuid
+  author      User               @relation("author", fields: [authorId], references: [id])
+  assigneeId  String?            @db.Uuid
+  assignee    User?              @relation("assignee", fields: [assigneeId], references: [id])
+  createdAt   DateTime           @default(now()) @db.Timestamptz(3)
+  occurredAt  DateTime           @db.Timestamptz(3)
+  content     String
+  details     Json
+  status      String
+  version     Int                @default(1)
+  result      String?
+  finishedAt  DateTime?          @db.Timestamptz(3)
+  execution   OrderExecution?
+  medicines   PrescriptionItem[]
+
+  @@index([encounterId, kind, createdAt])
+  @@index([assigneeId, status, createdAt])
+  @@index([kind, status, occurredAt])
+  @@map("clinical_entries")
+}
+
+model PrescriptionItem {
+  id             String        @id @default(uuid()) @db.Uuid
+  prescriptionId String        @db.Uuid
+  prescription   ClinicalEntry @relation(fields: [prescriptionId], references: [id])
+  position       Int
+  medicine       String
+  directions     String
+  quantity       Int
+
+  @@unique([prescriptionId, position])
+  @@map("prescription_items")
+}
+
+model OrderExecution {
+  orderId     String        @id @db.Uuid
+  order       ClinicalEntry @relation(fields: [orderId], references: [id])
+  nurseId     String        @db.Uuid
+  nurse       User          @relation(fields: [nurseId], references: [id])
+  performedAt DateTime      @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  result      String
+  exception   String
+
+  @@index([nurseId, performedAt])
+  @@map("order_executions")
+}
+
+model ClinicalReceipt {
+  key         String   @id
+  fingerprint String
+  response    Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@map("clinical_receipts")
+}
+
+model ChargeItem {
+  consultations ConsultationCharge[]
+  id            String               @id @default(uuid()) @db.Uuid
+  code          String               @unique
+  name          String
+  kind          String
+  unit          String
+  price         Int
+  version       Int                  @default(1)
+  active        Boolean              @default(true)
+  history       ChargePrice[]
+  slots         ClinicSlot[]
+
+  @@map("charge_items")
+}
+
+model ChargePrice {
+  itemId  String     @db.Uuid
+  item    ChargeItem @relation(fields: [itemId], references: [id])
+  version Int
+  name    String
+  unit    String
+  price   Int
+  actor   String
+  time    DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@id([itemId, version])
+  @@map("charge_prices")
+}
+
+model CashWindow {
+  id           String     @id @default(uuid()) @db.Uuid
+  name         String     @unique
+  departmentId String     @db.Uuid
+  department   Department @relation(fields: [departmentId], references: [id])
+  active       Boolean    @default(true)
+  version      Int        @default(1)
+  staff        User[]
+
+  @@map("cashier_windows")
+}
+
+model ClinicSlot {
+  id            String         @id @default(uuid()) @db.Uuid
+  shiftId       String?        @db.Uuid
+  shift         Schedule?      @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  departmentId  String         @db.Uuid
+  doctorId      String         @db.Uuid
+  member        Membership     @relation(fields: [doctorId, departmentId], references: [userId, departmentId])
+  day           String
+  start         String
+  end           String
+  room          String
+  capacity      Int
+  sequence      Int            @default(0)
+  itemId        String         @db.Uuid
+  item          ChargeItem     @relation(fields: [itemId], references: [id])
+  fee           Int
+  feeName       String
+  status        String         @default("草稿")
+  version       Int            @default(1)
+  registrations Registration[]
+
+  @@index([departmentId, day])
+  @@index([doctorId, day])
+  @@map("outpatient_slots")
+}
+
+model Registration {
+  id        String     @id @default(uuid()) @db.Uuid
+  number    String     @unique
+  patientId String     @db.Uuid
+  patient   Patient    @relation(fields: [patientId], references: [id])
+  slotId    String     @db.Uuid
+  slot      ClinicSlot @relation(fields: [slotId], references: [id])
+  status    String
+  reason    String?
+  expiresAt DateTime   @db.Timestamptz(3)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  queueNo   Int?
+  activeKey String?    @unique
+  encounter Encounter?
+  bill      Bill?
+
+  @@unique([slotId, queueNo])
+  @@index([patientId, status])
+  @@index([status, expiresAt])
+  @@map("registrations")
+}
+
+model ConsultationCharge {
+  id          String     @id @default(uuid()) @db.Uuid
+  encounterId String     @db.Uuid
+  encounter   Encounter  @relation(fields: [encounterId], references: [id])
+  itemId      String     @db.Uuid
+  item        ChargeItem @relation(fields: [itemId], references: [id])
+  authorId    String     @db.Uuid
+  author      User       @relation(fields: [authorId], references: [id])
+  quantity    Int
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  cancelledAt DateTime?  @db.Timestamptz(3)
+  reason      String?
+  bill        Bill?
+
+  @@index([encounterId, createdAt])
+  @@map("consultation_charges")
+}
+
+model Bill {
+  consultationId String?             @unique @db.Uuid
+  consultation   ConsultationCharge? @relation(fields: [consultationId], references: [id])
+  verifiedReturn Json?
+  claimedBy      String?
+  claimedAt      DateTime?           @db.Timestamptz(3)
+  claimedWindow  String?             @db.Uuid
+  refunds        Refund[]
+  id             String              @id @default(uuid()) @db.Uuid
+  number         String              @unique
+  registrationId String?             @unique @db.Uuid
+  registration   Registration?       @relation(fields: [registrationId], references: [id])
+  entryId        String?             @unique @db.Uuid
+  entry          ClinicalEntry?      @relation(fields: [entryId], references: [id])
+  patientId      String              @db.Uuid
+  patient        Patient             @relation(fields: [patientId], references: [id])
+  departmentId   String              @db.Uuid
+  department     Department          @relation(fields: [departmentId], references: [id])
+  lines          Json
+  amount         Int
+  status         String
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  payments       Payment[]
+
+  @@index([patientId, status])
+  @@map("billing_orders")
+}
+
+model Payment {
+  id         String     @id @default(uuid()) @db.Uuid
+  billId     String     @db.Uuid
+  bill       Bill       @relation(fields: [billId], references: [id])
+  kind       String
+  amount     Int
+  channel    String
+  ticket     String     @unique
+  actor      String
+  windowId   String     @db.Uuid
+  windowName String
+  day        String
+  time       DateTime   @default(now()) @db.Timestamptz(3)
+  prints     PrintLog[]
+
+  @@index([actor, windowId, time])
+  @@index([billId, kind])
+  @@index([day, actor, windowId])
+  @@map("payment_events")
+}
+
+model Closing {
+  snapshot   Json?
+  id         String   @id @default(uuid()) @db.Uuid
+  actor      String
+  windowId   String   @db.Uuid
+  windowName String
+  day        String
+  net        Int
+  time       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([day, actor, windowId])
+  @@map("daily_closings")
+}
+
+model PortalAccount {
+  readAt       DateTime?       @db.Timestamptz(3)
+  viewed       Json?
+  phoneHash    String?         @unique
+  emailHash    String?         @unique
+  emailHint    String?
+  phoneTail    String?
+  passwordHash String?
+  profile      Json?
+  notify       Boolean         @default(true)
+  sessions     PortalSession[]
+  readings     Reading[]
+  patientId    String          @id @db.Uuid
+  patient      Patient         @relation(fields: [patientId], references: [id])
+  active       Boolean         @default(true)
+  version      Int             @default(1)
+
+  @@map("patient_accounts")
+}
+
+model PatientEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  patientId String   @db.Uuid
+  patient   Patient  @relation(fields: [patientId], references: [id])
+  kind      String
+  message   String
+  actor     String
+  time      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([patientId, time])
+  @@map("patient_events")
+}
+
+model Release {
+  attachment  ReportAttachment?
+  id          String            @id @default(uuid()) @db.Uuid
+  encounterId String            @db.Uuid
+  encounter   Encounter         @relation(fields: [encounterId], references: [id])
+  source      String
+  version     Int
+  authorId    String            @db.Uuid
+  text        String
+  publishedAt DateTime          @default(now()) @db.Timestamptz(3)
+  withdrawnAt DateTime?         @db.Timestamptz(3)
+  reason      String?
+  activeKey   String?           @unique
+
+  @@unique([source, version])
+  @@index([encounterId, withdrawnAt])
+  @@map("clinical_releases")
+}
+
+model PortalSession {
+  digest    String        @id
+  patientId String        @db.Uuid
+  account   PortalAccount @relation(fields: [patientId], references: [patientId])
+  expiresAt DateTime      @db.Timestamptz(3)
+  version   Int
+
+  @@index([patientId])
+  @@map("portal_sessions")
+}
+
+model Activation {
+  patientId String   @id @db.Uuid
+  patient   Patient  @relation(fields: [patientId], references: [id])
+  digest    String   @unique
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@map("patient_activation")
+}
+
+model Reading {
+  id        String        @id @default(uuid()) @db.Uuid
+  patientId String        @db.Uuid
+  account   PortalAccount @relation(fields: [patientId], references: [patientId])
+  time      DateTime      @default(now()) @db.Timestamptz(3)
+  details   Json
+
+  @@index([patientId, time])
+  @@map("self_readings")
+}
+
+model Refund {
+  quantities Json
+  ticket     String?  @unique
+  id         String   @id @default(uuid()) @db.Uuid
+  billId     String   @db.Uuid
+  bill       Bill     @relation(fields: [billId], references: [id])
+  amount     Int
+  reason     String
+  actor      String
+  windowId   String   @db.Uuid
+  reviewer   String?
+  status     String   @default("待审核")
+  time       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([billId, status])
+  @@map("refund_requests")
+}
+
+model PrintLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  paymentId String   @db.Uuid
+  payment   Payment  @relation(fields: [paymentId], references: [id])
+  actor     String
+  time      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([paymentId])
+  @@map("receipt_prints")
+}
+
+model ReportAttachment {
+  id        String   @id @default(uuid()) @db.Uuid
+  releaseId String   @unique @db.Uuid
+  release   Release  @relation(fields: [releaseId], references: [id])
+  objectKey String   @unique
+  mediaType String
+  bytes     Int
+  sha256    String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@map("report_attachments")
 }

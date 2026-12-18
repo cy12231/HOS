@@ -4,7 +4,7 @@ import { pagination } from './queries'
 import { checkPending } from './assignments'
 
 const periods = ['早班', '中班', '晚班']
-function interval(day: string, period: string) {
+export function interval(day: string, period: string) {
   const index = periods.indexOf(period)
   check(index >= 0, 400, '班次无效')
   const start = new Date(+midnight(day) + index * 8 * 3600000)
@@ -126,6 +126,11 @@ export async function schedule(
   if (id) {
     const current = found(await tx.schedule.findFirst({ where: { id, departmentId } }))
     changed(Number(current.version === ver(b.expectedVersion)))
+    check(
+      !(await tx.clinicSlot.count({ where: { shiftId: id, status: { not: '已停诊' } } })),
+      409,
+      '请先停诊并处理相关门诊挂号',
+    )
     if (remove) {
       changed(
         (await tx.schedule.deleteMany({ where: { id, departmentId, version: current.version } }))

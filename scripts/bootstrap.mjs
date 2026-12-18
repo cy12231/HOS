@@ -129,6 +129,42 @@ function listening(port) {
     socket.setTimeout(2000, () => finish(false))
   })
 }
+// 使用匿名会话探测登录后的同一路径，不发送账号、密码或已有会话。
+async function workspaceStatus(port) {
+  try {
+    const response = await globalThis.fetch('http://127.0.0.1:' + port + '/api/v1/me', {
+      signal: globalThis.AbortSignal.timeout(5000),
+      redirect: 'error',
+    })
+    const body = await response.json().catch(() => null)
+    if (response.status === 401 && body?.code === 'SESSION_INVALID') return '可用'
+    return '响应异常（状态码 ' + response.status + '）'
+  } catch {
+    return '未连接'
+  }
+}
+async function diagnoseApplication() {
+  const api = Number(process.env.API_PORT ?? 3100)
+  const web = Number(process.env.PORT ?? 3000)
+  const [backend, proxy] = await Promise.all([workspaceStatus(api), workspaceStatus(web)])
+  console.log('后端工作区接口（' + api + '）' + backend)
+  console.log('前端转发（' + web + '）' + proxy)
+  if (backend === '未连接' && proxy === '未连接') {
+    console.log('应用尚未启动或当前终端无法连接。运行 npm run dev 后可在另一终端再次检查。')
+    return true
+  }
+  if (backend !== '可用') {
+    console.error('后端工作区接口不可用，请检查启动终端的接口报错和端口占用。')
+    return false
+  }
+  if (proxy !== '可用') {
+    console.error(
+      '后端接口可用，但前端转发异常。请确认前端地址和 .env 中的 API_PORT，重启 npm run dev。',
+    )
+    return false
+  }
+  return true
+}
 async function diagnose() {
   let ok = true,
     dbReady = false,
@@ -176,6 +212,7 @@ async function diagnose() {
     run(process.execPath, ['packages/database/verify.mjs']).status !== 0
   )
     ok = false
+  if (!(await diagnoseApplication())) ok = false
   if (!ok) process.exitCode = 1
 }
 

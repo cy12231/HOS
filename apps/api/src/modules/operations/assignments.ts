@@ -9,7 +9,7 @@ export async function checkPending(
   departmentId?: string | { notIn: string[] },
 ) {
   const visits = await tx.encounter.count({
-    where: { doctorId: userId, departmentId, seen: false },
+    where: { doctorId: userId, departmentId, cancelledAt: null, seen: false },
   })
   const care = await tx.careAssignment.count({
     where: { nurseId: userId, departmentId, active: true, completed: false },
@@ -33,7 +33,7 @@ async function pending(tx: Tx, userId: string, kind: Kind, departmentId?: string
   const records =
     kind === 'visit'
       ? await tx.encounter.findMany({
-          where: { doctorId: userId, departmentId, seen: false },
+          where: { doctorId: userId, departmentId, cancelledAt: null, seen: false },
           select,
         })
       : (
@@ -175,34 +175,7 @@ export async function transfer(
     })
     changed(Number(moved.count === ids.length))
   } else {
-    const filter = { departmentId: d.id, encounterId: { in: ids } }
-    const existing = await tx.careAssignment.findMany({
-      where: { ...filter, nurseId: target.userId },
-    })
-    check(
-      existing.every((a) => !a.active && !a.completed),
-      409,
-      '接收人已有相关护理分工，请重新选择',
-    )
-    const moved = await tx.careAssignment.updateMany({
-      where: { ...filter, nurseId: source.id, active: true, completed: false },
-      data: { active: false },
-    })
-    changed(Number(moved.count === ids.length))
-    const prior = new Set(existing.map((a) => a.encounterId))
-    if (prior.size)
-      await tx.careAssignment.updateMany({
-        where: { ...filter, nurseId: target.userId, active: false, completed: false },
-        data: { active: true },
-      })
-    const additions = ids
-      .filter((id) => !prior.has(id))
-      .map((encounterId) => ({
-        encounterId,
-        departmentId: d.id,
-        nurseId: target.userId,
-      }))
-    if (additions.length) await tx.careAssignment.createMany({ data: additions })
+    await moveCare(tx, d.id, ids, source.id, target.userId)
   }
   const label = kind === 'visit' ? '候诊' : '护理'
   await tx.audit.createMany({
@@ -216,4 +189,50 @@ export async function transfer(
     })),
   })
   return { id: login + ' → ' + recipient + ' · ' + label + ' ' + rows.length + ' 条' }
+}
+
+export async function moveCare(
+  tx: Tx,
+  departmentId: string,
+  ids: string[],
+  from: string,
+  to: string,
+) {
+  const filter = { departmentId, encounterId: { in: ids } }
+  const existing = await tx.careAssignment.findMany({
+    where: { ...filter, nurseId: to },
+  })
+  check(
+    existing.every((a) => !a.active && !a.completed),
+    409,
+    '接收人已有相关护理分工，请重新选择',
+  )
+  const moved = await tx.careAssignment.updateMany({
+    where: { ...filter, nurseId: from, active: true, completed: false },
+    data: { active: false },
+  })
+  changed(Number(moved.count === ids.length))
+  const prior = new Set(existing.map((a) => a.encounterId))
+  if (prior.size)
+    await tx.careAssignment.updateMany({
+      where: { ...filter, nurseId: to, active: false, completed: false },
+      data: { active: true },
+    })
+  const additions = ids
+    .filter((id) => !prior.has(id))
+    .map((encounterId) => ({
+      encounterId,
+      departmentId,
+      nurseId: to,
+    }))
+  if (additions.length) await tx.careAssignment.createMany({ data: additions })
+  await tx.clinicalEntry.updateMany({
+    where: {
+      encounterId: { in: ids },
+      kind: 'TASK',
+      assigneeId: from,
+      status: { in: ['待执行', '进行中'] },
+    },
+    data: { assigneeId: to, version: { increment: 1 } },
+  })
 }

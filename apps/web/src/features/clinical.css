@@ -213,3 +213,49 @@
     max-width: 148px;
   }
 }
+
+.queue-day {
+  width: 100%;
+  margin-bottom: 12px;
+}
+.queue-row.chosen {
+  background: #dcf6f1;
+  color: var(--teal);
+}
+.chart-header {
+  margin: 12px 0 16px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.chart-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin: 12px 0 24px;
+}
+.clinical-detail dl {
+  grid-template-columns: minmax(68px, auto) minmax(0, 1fr);
+}
+.clinical-detail dd,
+.summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.clinical-entries {
+  min-width: 0;
+}
+.clinical-entries .filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.badge[data-label='执行异常'] {
+  background: #fff0ec;
+  color: #a23425;
+}
+.badge[data-label='已停止'],
+.badge[data-label='已撤销'],
+.badge[data-label='已作废'] {
+  background: #edf1f4;
+  color: #53677a;
+}

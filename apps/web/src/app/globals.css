@@ -2,6 +2,7 @@
 @import '../features/monitor.css';
 @import '../features/workspace.css';
 @import '../features/clinical.css';
+@import '../features/portal.css';
 
 :root {
   --ink: #11243a;

@@ -1,5 +1,6 @@
 'use client'
 
+import { useHospital } from './model'
 import { useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -29,7 +30,20 @@ const services = [
 ] as const
 
 export default function Home() {
-  const [report, setReport] = useState<HealthReport | null>(null)
+  const { data: session } = useHospital()
+  type Details = HealthReport & {
+    metrics: {
+      count: number
+      p95: number
+      errors: number
+      denied: number
+      auditFailures: number
+      pending: number
+      pool?: number
+    }
+    changes: { key: string; ready: boolean; time: string }[]
+  }
+  const [report, setReport] = useState<Details | null>(null)
   const [checking, setChecking] = useState(true)
   const [sequence, setSequence] = useState(0)
 
@@ -39,12 +53,13 @@ export default function Home() {
     let active = true
     async function loadStatus() {
       try {
-        const response = await fetch('/api/v1/health', {
+        const response = await fetch('/api/v1/health/details', {
+          headers: { 'X-Context-Version': String(session.version) },
           cache: 'no-store',
           signal: controller.signal,
         })
         if (!response.ok) throw new Error()
-        const { data }: ApiSuccess<HealthReport> = await response.json()
+        const { data }: ApiSuccess<Details> = await response.json()
         if (active) setReport(data)
       } catch {
         if (active) setReport(null)
@@ -59,7 +74,7 @@ export default function Home() {
       clearTimeout(timeout)
       controller.abort()
     }
-  }, [sequence])
+  }, [sequence, session.version])
 
   function status(key: ServiceKey) {
     if (checking) return '检查中'
@@ -162,6 +177,33 @@ export default function Home() {
             ))}
           </ul>
         </section>
+        {report && (
+          <section className="panel mt-5">
+            <h2>接口与业务监控</h2>
+            <p className="check-row">
+              本实例最近 {report.metrics.count} 次请求 · 95% 请求耗时不超过 {report.metrics.p95}{' '}
+              毫秒
+            </p>
+            <p className="check-row">
+              服务错误率{' '}
+              {report.metrics.count
+                ? ((report.metrics.errors * 100) / report.metrics.count).toFixed(1)
+                : 0}
+              % · 身份或权限拒绝 {report.metrics.denied} 次 · 本实例累计审计写入失败{' '}
+              {report.metrics.auditFailures} 次
+            </p>
+            <p className="check-row">
+              应用账号数据库连接数 {report.metrics.pool ?? '不适用'} · 待退款或待核对订单{' '}
+              {report.metrics.pending} 笔
+            </p>
+            {report.changes.map((x, i) => (
+              <p key={i} className="check-row">
+                {new Date(x.time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} ·{' '}
+                {services.find((s) => s.key === x.key)?.title} · {x.ready ? '已恢复' : '服务异常'}
+              </p>
+            ))}
+          </section>
+        )}
         <Dialog.Root>
           <Dialog.Trigger className="mt-5 inline-flex items-center gap-2 text-sm text-slate-600 hover:text-teal-800">
             <CircleHelp size={16} />

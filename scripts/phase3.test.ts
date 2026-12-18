@@ -1,77 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { unlinkSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { testHospital } from './test-hospital'
 
 test('第三阶段 · 双科室接口验收', async (t) => {
-  process.env.NODE_ENV = 'test'
-  process.env.HOS_LOCAL_DEMO = '1'
-  process.env.HOS_WEB_ORIGIN = 'http://localhost:3000'
-  const name = 'test-' + process.pid + '.db'
-  execFileSync(
-    process.execPath,
-    [
-      'packages/database/prisma-cli.mjs',
-      'db',
-      'push',
-      '--skip-generate',
-      '--schema',
-      'node_modules/.hos-demo/schema.prisma',
-    ],
-    { env: { ...process.env, DATABASE_URL: 'file:./' + name } },
-  )
-  const { createApp } = await import('../apps/api/src/main')
-  const { Database, localDay, hashPassword } =
-    await import('../apps/api/src/modules/operations/database')
-  const { seed } = await import('../apps/api/src/modules/operations/fixtures')
-  const app = await createApp()
-  const db = app.get(Database).client
-  t.after(async () => {
-    await app.close()
-    unlinkSync(resolve('node_modules/.hos-demo', name))
-  })
-  await seed(db, '123456', true)
-  await app.listen(0, '127.0.0.1')
-  const url = (await app.getUrl()) + '/api/v1'
-  async function session(login: string, password = '123456') {
-    let cookie = '',
-      csrf = '',
-      version = 1
-    async function call(
-      path: string,
-      method = 'GET',
-      body?: unknown,
-      status = method === 'POST' ? 201 : 200,
-    ) {
-      const res = await fetch(url + path, {
-        method,
-        headers: {
-          cookie,
-          origin: 'http://localhost:3000',
-          'content-type': 'application/json',
-          'x-context-version': String(version),
-          'x-csrf-token': csrf,
-        },
-        body: JSON.stringify(body),
-      })
-      const payload = await res.json()
-      assert.equal(
-        res.status,
-        status,
-        method + ' ' + path + ' ' + JSON.stringify(payload).slice(0, 200),
-      )
-      if (res.headers.get('set-cookie')) cookie = res.headers.get('set-cookie')!.split(';')[0]!
-      if (path === '/me' && payload.data) {
-        csrf = payload.data.csrf
-        version = payload.data.version
-      }
-      return payload.data
-    }
-    await call('/auth/login', 'POST', { login, password })
-    await call('/me')
-    return call
-  }
+  const { session, db, localDay, hashPassword } = await testHospital(t)
   const a = await session('10023'),
     b = await session('10032'),
     doctor = await session('10021'),

@@ -44,6 +44,9 @@ export async function members(c: Context, dept: string, q: Record<string, unknow
       dept,
       active: m.active,
       enabled: m.user.active,
+      intro: m.intro,
+      triage: m.triage,
+      examAllowed: m.examAllowed,
       version: m.version,
       validFrom: localDay(m.validFrom),
       validUntil: m.validUntil ? localDay(new Date(+m.validUntil - 1)) : '',
@@ -53,6 +56,16 @@ export async function members(c: Context, dept: string, q: Record<string, unknow
     pageSize,
   }
 }
+const logTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
 export async function workspace(c: Context) {
   const { tx, uid, role, can } = c
   const admin = role === 'SUPER_ADMIN'
@@ -77,6 +90,7 @@ export async function workspace(c: Context) {
     id: d.code,
     name: d.name,
     location: d.location,
+    clinicEnabled: d.clinicEnabled,
     active: d.active,
     version: d.version,
   }))
@@ -119,7 +133,7 @@ export async function workspace(c: Context) {
         otherDepts: ids.slice(1),
       })
     }
-  } else if (!admin && (can('科室排班') || role === 'NURSE')) {
+  } else if (!admin && (can('科室排班') || can('科室患者') || role === 'NURSE')) {
     const rows = await tx.membership.findMany({
       where: {
         ...valid(),
@@ -147,11 +161,11 @@ export async function workspace(c: Context) {
     include: { identity: true },
   })
   const logs = can('操作日志')
-    ? (await tx.audit.findMany({ orderBy: { time: 'desc' }, take: 150 })).map((l) => ({
+    ? (await tx.audit.findMany({ orderBy: { time: 'desc' }, take: 6 })).map((l) => ({
         actor: l.actor,
         dept: l.dept,
         action: l.action + ' · ' + l.target + ' · ' + l.result,
-        time: l.time.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
+        time: logTime.format(l.time),
       }))
     : []
   return {
@@ -168,7 +182,15 @@ export async function workspace(c: Context) {
     settings: { 每页条数: String(h.pageSize), 会话超时: String(h.timeout), 系统公告: h.notice },
     denied: Object.fromEntries(policies.map((p) => [p.identity.displayName, p.denied])),
     policyVersions: Object.fromEntries(policies.map((p) => [p.identity.displayName, p.version])),
-    permissions: pages[role].filter(can),
+    permissions: pages[role]
+      .filter(can)
+      .filter((p) => p !== '诊断管理' || can('电子病历'))
+      .filter(
+        (p) =>
+          !['患者报到', '候诊管理'].includes(p) ||
+          self.members.some((m) => m.departmentId === c.departmentId && m.triage),
+      ),
+    examAllowed: self.members.some((m) => m.departmentId === c.departmentId && m.examAllowed),
   }
 }
 type Body = Record<string, unknown>
@@ -218,6 +240,11 @@ export async function department(c: Context, code: string | undefined, b: Body) 
     }
   }
   if (!data.active) {
+    check(
+      !(await c.tx.cashWindow.count({ where: { department: { code }, active: true } })),
+      409,
+      '请先停用本科室的收费窗口',
+    )
     const pending = await c.tx.schedule.count({
       where: { member: { department: { code } }, day: { gte: localDay() } },
     })
@@ -244,7 +271,9 @@ export async function permissions(c: Context, name: string, b: Body) {
   const denied = b.denied
   check(
     Array.isArray(denied) &&
-      denied.every((p) => pages[code].slice(1).includes(p) && p !== '角色权限'),
+      denied.every(
+        (p) => pages[code].slice(code === 'CASHIER' ? 0 : 1).includes(p) && p !== '角色权限',
+      ),
   )
   changed(
     (
@@ -340,6 +369,22 @@ export async function account(c: Context, id: string | undefined, b: Body) {
       409,
       '仍有今天或以后的排班，请点击「查看分工」核对，再到「科室排班」调整。',
     )
+    if (
+      current.role === 'CASHIER' &&
+      (await tx.cashWindow.count({
+        where: { staff: { some: { id: current.id } }, departmentId: affected },
+      }))
+    )
+      check(false, 409, '请先解除关联收费窗口')
+    if (
+      role !== current.role ||
+      !active ||
+      current.members.some((m) => m.granted && !ids.includes(m.departmentId))
+    )
+      await tx.membership.updateMany({
+        where: { userId: current.id, departmentId: affected },
+        data: { triage: false, examAllowed: false, intro: '' },
+      })
     if (role !== current.role) {
       const previous = found(await tx.role.findUnique({ where: { code: current.role } }))
       await tx.audit.create({

@@ -1,3 +1,4 @@
+import { useList } from './api'
 import { useState } from 'react'
 import { passwordRange } from '../../../../packages/contracts/password.cjs'
 import {
@@ -26,8 +27,18 @@ import { menus, roles, useHospital, type Role, type User, type Department as Dep
 import { Schedule } from './department'
 import { Assignments } from './assignments'
 
+import {
+  Action,
+  PricePage,
+  Config,
+  OverviewStrip,
+  WindowPage,
+  Registry,
+  FinancePage,
+} from './outpatient'
+import Slots from './slots'
 function Personnel() {
-  const { data, page, save, deptName } = useHospital()
+  const { data, page, save, deptName, allowed, go } = useHospital()
   const [keyword, search] = useState('')
   const [role, setRole] = useState('')
   const [dept, setDept] = useState('')
@@ -128,7 +139,13 @@ function Personnel() {
                   <Edit3 size={15} />
                   编辑
                 </button>
-                {workLink(u)}
+                {u.role === '收费员' && allowed('收费窗口') ? (
+                  <button className="link" onClick={() => go('收费窗口')}>
+                    窗口授权
+                  </button>
+                ) : (
+                  workLink(u)
+                )}
               </div>,
             ],
           }))}
@@ -165,7 +182,9 @@ function Personnel() {
                 departments:
                   f.系统角色 === '超级管理员' ? [] : f.任职科室?.split(',').filter(Boolean),
               },
-              '账号及任职已保存',
+              f.系统角色 === '收费员'
+                ? '账号已保存，请到「收费窗口」核对人员授权'
+                : '账号及任职已保存',
             )
           }
         />
@@ -217,28 +236,141 @@ function Personnel() {
   )
 }
 
-function Logs({ preview = false }: { preview?: boolean }) {
+type AuditRow = {
+  id: string
+  actor: string
+  dept: string
+  action: string
+  target: string
+  time: string
+  requestId?: string
+  result: string
+}
+function LogSearch() {
   const { data, person, deptName } = useHospital()
-  const [query, setQuery] = useState('')
-  const rows = preview
-    ? data.logs.slice(0, 6)
-    : data.logs.filter((l) =>
-        [person(l.actor), l.action, l.time, deptName(l.dept)].join(' ').includes(query.trim()),
-      )
+  const empty = {
+    keyword: '',
+    action: '',
+    target: '',
+    from: '',
+    to: '',
+    dept: '',
+    result: '',
+    requestId: '',
+  }
+  const [kind, tab] = useState('')
+  const [filters, set] = useState(empty)
+  const [active, apply] = useState(empty)
+  const query = useList<AuditRow>('/audits', { ...active, kind })
   return (
     <section className="panel">
-      {preview ? (
-        <h2>最近操作</h2>
+      <div className="tabs">
+        {['', '登录'].map((k) => (
+          <button
+            key={k}
+            className={kind === k ? 'active' : ''}
+            onClick={() => {
+              tab(k)
+              set(empty)
+              apply(empty)
+            }}
+          >
+            {k ? '登录日志' : '全部操作'}
+          </button>
+        ))}
+      </div>
+      <form
+        className="filters"
+        onSubmit={(e) => {
+          e.preventDefault()
+          apply(filters)
+        }}
+      >
+        <SearchBox
+          value={filters.keyword}
+          onChange={(v) => set({ ...filters, keyword: v })}
+          placeholder="搜索姓名、工号、操作或编号"
+        />
+        <select
+          aria-label="科室"
+          value={filters.dept}
+          onChange={(e) => set({ ...filters, dept: e.target.value })}
+        >
+          <option value="">全部科室</option>
+          <option value="all">全院</option>
+          {data.departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="结果"
+          value={filters.result}
+          onChange={(e) => set({ ...filters, result: e.target.value })}
+        >
+          <option value="">全部结果</option>
+          <option>成功</option>
+          <option>失败</option>
+        </select>
+        {(['action', 'target', 'requestId', 'from', 'to'] as const).map((k, i) => {
+          const label = ['操作内容', '目标编号', '请求编号', '起始日期', '结束日期'][i]
+          return (
+            <input
+              key={k}
+              style={{ maxWidth: 185 }}
+              aria-label={label}
+              placeholder={label}
+              type={i > 2 ? 'date' : 'text'}
+              value={filters[k]}
+              onChange={(e) => set({ ...filters, [k]: e.target.value })}
+            />
+          )
+        })}
+        <button className="primary">查询</button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            set(empty)
+            apply(empty)
+          }}
+        >
+          重置
+        </button>
+      </form>
+      {query.error || query.loading ? (
+        <Empty text={query.error || '正在查询日志…'} />
       ) : (
-        <div className="filters">
-          <SearchBox value={query} onChange={setQuery} placeholder="搜索人员、科室、操作或时间" />
-        </div>
+        <Table
+          remote={query.remote}
+          columns={['操作人员', '科室', '操作内容', '目标', '结果', '时间', '请求编号']}
+          rows={query.rows.map((l) => ({
+            id: l.id,
+            cells: [
+              person(l.actor) || l.actor,
+              deptName(l.dept) || l.dept,
+              l.action,
+              l.target,
+              l.result,
+              new Date(l.time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
+              l.requestId ?? '历史记录',
+            ],
+          }))}
+        />
       )}
+    </section>
+  )
+}
+function RecentLogs() {
+  const { data, person, deptName } = useHospital()
+  return (
+    <section className="panel">
+      <h2>最近操作</h2>
       <Table
-        key={query}
         columns={['操作人员', '所属科室', '操作内容', '时间']}
-        limit={preview ? 6 : undefined}
-        rows={rows.map((l, i) => ({
+        limit={6}
+        rows={data.logs.map((l, i) => ({
           id: String(i),
           cells: [person(l.actor), deptName(l.dept), l.action, l.time],
         }))}
@@ -248,7 +380,7 @@ function Logs({ preview = false }: { preview?: boolean }) {
 }
 
 function Permissions() {
-  const { data, save, notify } = useHospital()
+  const { data, save, notify, allowed, go } = useHospital()
   const [role, setRole] = useState<Role>('医生')
   const denied = data.denied[role] ?? []
   return (
@@ -261,8 +393,18 @@ function Permissions() {
         ))}
       </div>
       <h2>可访问页面</h2>
+      {role === '收费员' && (
+        <p className="summary">
+          这里设置所有收费员可使用的功能。每位收费员还需在任职科室的启用窗口中单独勾选。
+          {allowed('收费窗口') && (
+            <button type="button" className="link" onClick={() => go('收费窗口')}>
+              前往窗口授权
+            </button>
+          )}
+        </p>
+      )}
       {menus[role].map((name, i) => {
-        const fixed = !i || name === '角色权限'
+        const fixed = (!i && role !== '收费员') || name === '角色权限'
         return (
           <label className="check-row" key={name}>
             {name}
@@ -338,6 +480,11 @@ function Departments() {
                     编辑
                   </button>
                   {rosterLink(d)}
+                  <Action
+                    name={d.clinicEnabled ? '关闭门诊' : '启用门诊'}
+                    path="/outpatient/clinic"
+                    body={{ dept: d.id, enabled: !d.clinicEnabled, expectedVersion: d.version }}
+                  />
                 </div>,
               ],
             }
@@ -447,6 +594,10 @@ function Settings() {
 
 export default function Admin() {
   const { page, data, allowed, go, scheduleDept, scheduleStaff } = useHospital()
+  if (page === '收费项目') return <PricePage />
+  if (page === '收费窗口') return <WindowPage />
+  if (page === '财务监管') return <FinancePage />
+  if (page === '患者管理') return <Registry />
   if (page === '用户管理') return <Personnel />
   if (page === '科室管理') return <Departments />
   if (page === '科室排班') {
@@ -465,11 +616,14 @@ export default function Admin() {
         </>
       )
     return (
-      <Schedule
-        key={department.id + '/' + (scheduleStaff ?? '')}
-        department={department}
-        initialStaff={scheduleStaff}
-      />
+      <>
+        <Schedule
+          key={department.id + '/' + (scheduleStaff ?? '')}
+          department={department}
+          initialStaff={scheduleStaff}
+        />
+        <Slots department={department.id} />
+      </>
     )
   }
   return (
@@ -477,6 +631,7 @@ export default function Admin() {
       <Title>{page}</Title>
       {page === '系统概览' ? (
         <>
+          <OverviewStrip />
           <Metrics
             items={[
               ['科室总数', data.departments.length, Building2, 'aqua'],
@@ -492,14 +647,17 @@ export default function Admin() {
               </button>
             ))}
           </div>
-          {allowed('操作日志') && <Logs preview />}
+          {allowed('操作日志') && <RecentLogs />}
         </>
       ) : page === '操作日志' ? (
-        <Logs />
+        <LogSearch />
       ) : page === '角色权限' ? (
         <Permissions />
       ) : (
-        <Settings />
+        <>
+          <Settings />
+          {page === '系统参数' && <Config />}
+        </>
       )}
     </>
   )

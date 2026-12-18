@@ -2,7 +2,10 @@
   "name": "hos",
   "private": true,
   "packageManager": "npm@10.9.3",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "engines": {
     "node": ">=22.20.0"
   },
@@ -18,8 +21,17 @@
     "dev": "node scripts/bootstrap.mjs dev",
     "dev:demo": "node scripts/bootstrap.mjs demo",
     "db:seed": "node --env-file=.env --import tsx scripts/seed.ts",
+    "demo:return": "node --import tsx scripts/demo-dispense.ts --verify-return",
+    "demo:dispense": "node --import tsx scripts/demo-dispense.ts",
+    "demo:outpatient": "node scripts/local-database.mjs && node --import tsx scripts/seed.ts --demo --outpatient",
     "demo:init": "node scripts/local-database.mjs && node --import tsx scripts/seed.ts --demo",
+    "test:phase5": "node --env-file=.env node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json scripts/test-postgres.ts --phase5",
+    "test:postgres": "node --env-file=.env node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test scripts/test-postgres.ts",
+    "test:portal": "node scripts/local-database.mjs --test && tsx --tsconfig apps/api/tsconfig.json --test scripts/portal.test.ts",
+    "test:workspace": "tsx --test scripts/workspace.test.ts",
     "test:phase3": "node scripts/local-database.mjs --test && tsx --tsconfig apps/api/tsconfig.json --test scripts/phase3.test.ts",
+    "test:outpatient": "node scripts/local-database.mjs --test && tsx --tsconfig apps/api/tsconfig.json --test scripts/outpatient.test.ts",
+    "test:phase4": "node scripts/local-database.mjs --test && tsx --tsconfig apps/api/tsconfig.json --test scripts/phase4.test.ts",
     "dev:web": "npm run dev --workspace @hos/web",
     "dev:api": "npm run dev --workspace @hos/api",
     "start": "node scripts/serve.mjs",

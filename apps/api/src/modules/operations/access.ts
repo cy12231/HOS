@@ -1,4 +1,5 @@
-import { HttpException, Inject, Injectable } from '@nestjs/common'
+import { auditFailed } from '../health/metrics'
+import { Inject, Injectable } from '@nestjs/common'
 import { Prisma, type RoleCode } from '@prisma/client'
 import type { Request, Response } from 'express'
 import { randomBytes, createHash } from 'node:crypto'
@@ -17,16 +18,61 @@ export const pages: Record<RoleCode, string[]> = {
     '科室管理',
     '科室排班',
     '用户管理',
+    '患者管理',
+    '收费项目',
+    '收费窗口',
+    '财务监管',
     '角色权限',
     '系统参数',
     '操作日志',
     '运行监控',
   ],
-  DEPARTMENT_DIRECTOR: ['科室概览', '科室人员', '科室排班', '科室患者', '业务监管', '运营统计'],
-  DOCTOR: ['接诊工作台', '患者档案', '电子病历', '医嘱管理', '检查检验', '处方管理'],
-  NURSE: ['护理工作台', '医嘱执行', '护理任务', '生命体征', '护理记录', '交接班'],
+  DEPARTMENT_DIRECTOR: [
+    '科室概览',
+    '科室人员',
+    '科室排班',
+    '门诊出诊',
+    '号源管理',
+    '科室患者',
+    '业务监管',
+    '运营统计',
+  ],
+  DOCTOR: [
+    '接诊工作台',
+    '我的出诊',
+    '患者档案',
+    '电子病历',
+    '诊断管理',
+    '医嘱管理',
+    '检查检验',
+    '处方管理',
+  ],
+  CASHIER: [
+    '收费工作台',
+    '患者查档',
+    '新增患者',
+    '账号激活',
+    '挂号管理',
+    '门诊收费',
+    '收费记录',
+    '退费申请',
+    '退费确认',
+    '票据管理',
+    '日结对账',
+  ],
+  NURSE: [
+    '护理工作台',
+    '患者报到',
+    '候诊管理',
+    '护理患者',
+    '护理任务',
+    '生命体征',
+    '医嘱执行',
+    '护理记录',
+    '交接班',
+  ],
 }
-export class Problem extends HttpException {}
+export { Problem, check } from './problem'
 export function databaseProblem(error: unknown) {
   const issue = error as { code?: string; errorCode?: string; name?: string }
   const code = issue?.code ?? issue?.errorCode
@@ -45,9 +91,6 @@ export function databaseProblem(error: unknown) {
       503,
     )
   }
-}
-export function check(value: unknown, status = 400, message = '请检查请求参数'): asserts value {
-  if (!value) throw new Problem(message, status)
 }
 export function fields(obj: unknown, ...keys: string[]): asserts obj is Record<string, unknown> {
   check(
@@ -101,14 +144,14 @@ export function found<T>(v: T | null | undefined): T {
 export function changed(n: number) {
   check(n === 1, 409, '数据已变更，请刷新后重试')
 }
-const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const cookie = (req: Request) =>
   req.headers.cookie
     ?.split(/;\s*/)
     .find((v) => v.startsWith('hos_session='))
     ?.slice(12) ?? ''
-const csrf = (token: string) => digest('hos-csrf:' + token)
-function origin(req: Request) {
+export const csrf = (token: string) => digest('hos-csrf:' + token)
+export function origin(req: Request) {
   const value = req.get('origin')
   const expected = process.env.HOS_WEB_ORIGIN
   check(
@@ -119,6 +162,7 @@ function origin(req: Request) {
   )
 }
 export type Context = {
+  requestId?: string
   tx: Tx
   uid: string
   login: string
@@ -131,6 +175,7 @@ export type Context = {
   can: (name: string) => boolean
 }
 type Event = {
+  requestId?: string
   actor: string
   role?: RoleCode
   dept: string
@@ -138,10 +183,14 @@ type Event = {
   target: string
   result: string
 }
-const attempts = new Map<string, { until: number; count: number }>()
+import { Problem, check } from './problem'
+import { SharedState } from './shared-state'
 @Injectable()
 export class Access {
-  constructor(@Inject(Database) private readonly db: Database) {}
+  constructor(
+    @Inject(Database) private readonly db: Database,
+    @Inject(SharedState) readonly shared: SharedState,
+  ) {}
   async login(req: Request, res: Response) {
     origin(req)
     fields(req.body, 'login', 'password', 'newPassword')
@@ -155,10 +204,8 @@ export class Access {
       check(newPassword === undefined)
     }
     const now = Date.now()
-    for (const [key, v] of attempts) if (v.until < now) attempts.delete(key)
-    const state = attempts.get(login) ?? { until: now + 60000, count: 0 }
-    attempts.set(login, state)
-    check(++state.count <= 8, 429, '操作过于频繁，请稍后重试')
+    await this.shared.limit('staff-ip:' + (req.ip ?? 'local'), 80)
+    await this.shared.limit('staff:' + login, 8)
     const db = this.db.client
     const user = await db.user.findUnique({
       where: { login },
@@ -173,6 +220,7 @@ export class Access {
     const ok = await matches(password, user?.passwordHash ?? 'missing')
     const dept = user?.members[0]?.department
     const event = {
+      requestId: res.locals.requestId,
       actor: login,
       role: user?.role,
       dept: dept?.code ?? 'all',
@@ -183,7 +231,7 @@ export class Access {
       await db.audit.create({ data: { ...event, result: '身份或任职无效' } })
       throw new Problem('工号、密码或科室任职无效', 401)
     }
-    attempts.delete(login)
+    await this.shared.clear('staff:' + login)
     const hospital = found(await db.hospital.findFirst())
     const token = randomBytes(32).toString('hex')
     const upgradedHash = newPassword === undefined ? undefined : await hashPassword(newPassword)
@@ -240,6 +288,7 @@ export class Access {
     const db = this.db.client
     const token = cookie(req)
     const event: Event = {
+      requestId: req.res?.locals.requestId,
       actor: '未知',
       dept: 'all',
       action,
@@ -301,6 +350,7 @@ export class Access {
             }
           }
           const value = await fn({
+            requestId: event.requestId,
             tx,
             role,
             login,
@@ -313,7 +363,10 @@ export class Access {
             can,
           })
           if (value && typeof value === 'object' && 'id' in value) event.target = String(value.id)
-          await tx.audit.create({ data: event })
+          await tx.audit.create({ data: event }).catch((e) => {
+            auditFailed()
+            throw e
+          })
           return value
         },
         { isolationLevel: 'Serializable', timeout: 10000 },
@@ -325,7 +378,12 @@ export class Access {
         (e instanceof Problem
           ? e
           : code === 'P2002'
-            ? new Problem('编号、名称或人员当日排班重复', 409)
+            ? new Problem(
+                req.get('idempotency-key')
+                  ? '记录已提交，请刷新后核对'
+                  : '编号、名称或人员当日排班重复',
+                409,
+              )
             : code === 'P2034' || code === 'P2025'
               ? new Problem('数据已变更，请刷新后重试', 409)
               : new Problem('数据服务暂不可用，请检查数据库和初始化配置', 503))
@@ -333,6 +391,7 @@ export class Access {
         try {
           await db.audit.create({ data: { ...event, result: problem.message } })
         } catch {
+          auditFailed()
           throw new Problem('审计服务暂不可用', 503)
         }
       }

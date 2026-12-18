@@ -9,8 +9,37 @@ async function main() {
   const password = local ? '123456' : process.env.HOS_SEED_PASSWORD
   const db = openDatabase()
   try {
+    async function example() {
+      if (local) {
+        const { seedOutpatient } = await import('./demo-outpatient')
+        try {
+          await seedOutpatient(db)
+        } catch (e) {
+          if (process.argv.includes('--outpatient')) throw e
+          console.warn('未添加门诊示例，请检查心内科、医生及收费项目。')
+          return
+        }
+        console.log(
+          '门诊演示 · 初始收费员 20001、20002，患者 P1001 手机号 13800001001。激活与退费确认请由管理员单独授权。',
+        )
+      }
+    }
     const existing = await db.hospital.count()
     if (existing) {
+      if (local)
+        await db.$transaction(async (tx) => {
+          await tx.role.upsert({
+            where: { code: 'CASHIER' },
+            create: { code: 'CASHIER', displayName: '收费员' },
+            update: {},
+          })
+          await tx.policy.upsert({
+            where: { role: 'CASHIER' },
+            create: { role: 'CASHIER', denied: ['账号激活', '退费确认'] },
+            update: {},
+          })
+        })
+      await example()
       console.log('已保留原有医院、账号与密码。')
       return
     }
@@ -19,6 +48,7 @@ async function main() {
     if (!validPassword(password))
       throw new Error('请修改 .env 中的 HOS_SEED_PASSWORD，初始' + passwordError)
     await seed(db, password, local)
+    await example()
     console.log(
       local
         ? '本地演示账号已就绪。'

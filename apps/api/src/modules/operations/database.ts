@@ -6,7 +6,19 @@ import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 
 export const demo = process.env.HOS_LOCAL_DEMO === '1' && process.env.NODE_ENV !== 'production'
+// 仅隔离联调记录查询次数，不保存语句、参数或业务数据。
+let queries = 0
+export function queryCount() {
+  return queries
+}
 export function openDatabase(): PrismaClient {
+  if (!demo && process.env.NODE_ENV === 'test' && process.env.HOS_TEST_REDIS === '1') {
+    const client = new PrismaClient({ log: [{ level: 'query', emit: 'event' }] })
+    client.$on('query', () => {
+      queries++
+    })
+    return client
+  }
   if (!demo) return new PrismaClient()
   const dir = resolve(__dirname, '../../../../../node_modules/.hos-demo')
   const { PrismaClient: LocalClient } = createRequire(__filename)(resolve(dir, 'client'))

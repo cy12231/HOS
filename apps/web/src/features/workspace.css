@@ -71,6 +71,8 @@
   z-index: 1;
 }
 nav {
+  min-height: 0;
+  overflow-y: auto;
   flex: 1;
   padding: 26px 14px 18px;
 }
@@ -178,6 +180,14 @@ nav button[aria-current] {
 .role-list svg {
   color: var(--teal);
   width: 18px;
+}
+.content > .panel + .panel,
+.content > .panel + .title,
+.content > .panel + .metrics {
+  margin-top: 22px;
+}
+.content > .panel:has(+ .filters) {
+  margin-bottom: 22px;
 }
 .content {
   max-width: 1640px;

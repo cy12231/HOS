@@ -1,3 +1,5 @@
+import { workload } from './queries'
+import { audits } from './audits'
 import { Controller, Delete, Get, Inject, Patch, Post, Put, Req, Res } from '@nestjs/common'
 import { ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
@@ -16,16 +18,21 @@ import { scheduleList, schedule, updateMember } from './roster'
 import { encounters, report } from './queries'
 import { assignments, transfer } from './assignments'
 
+// 操作控制器，负责处理操作相关接口
+@Controller()
 @ApiTags('工作区与科室运营')
 @Controller()
 export class OperationsController {
-  constructor(@Inject(Access) private readonly access: Access) {}
+  constructor(@Inject(Access) private readonly access: Access) { }
+  // 获取当前登录模式
   @Get('auth/mode') mode() {
     return { demo }
   }
+  // 登录
   @Post('auth/login') login(@Req() r: Request, @Res({ passthrough: true }) res: Response) {
     return this.access.login(r, res)
   }
+  // 退出登录
   @Post('auth/logout') async logout(@Req() r: Request, @Res({ passthrough: true }) res: Response) {
     const value = await this.access.run(r, '', '退出登录', async (c) => {
       await c.tx.session.delete({ where: { digest: c.session } })
@@ -33,6 +40,12 @@ export class OperationsController {
     })
     res.clearCookie('hos_session', { path: '/api' })
     return value
+  }
+  @Get('reports/workload') workload(@Req() r: Request) {
+    return this.access.run(r, '', '查看本人工作量', workload)
+  }
+  @Get('audits') audits(@Req() req: Request) {
+    return this.access.run(req, '操作日志', '查询操作日志', (c) => audits(c, req.query))
   }
   @Get('me') me(@Req() r: Request) {
     return this.access.run(r, '', '加载工作区', workspace)

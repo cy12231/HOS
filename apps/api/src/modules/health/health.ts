@@ -1,34 +1,28 @@
-import { Controller, Get, Header, Inject, Injectable, type OnModuleDestroy } from '@nestjs/common'
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
+import { Access, Problem } from '../operations/access'
+import { measurements } from './metrics'
+import type { Request } from 'express'
+import { Controller, Get, Req, Inject, Injectable, type OnModuleDestroy } from '@nestjs/common'
+import { ApiTags } from '@nestjs/swagger'
 import { demo, openDatabase } from '../operations/database'
 import type { HealthReport } from '@hos/contracts'
-import { createConnection } from 'node:net'
+import Redis from 'ioredis'
 
-// 仅探测本地开发环境的 Redis，使用 RESP 长度前缀传递密码。
-function pingRedis(endpoint: string): Promise<boolean> {
-  const url = new URL(endpoint)
-  const password = decodeURIComponent(url.password)
-  const auth = '*2\r\n$4\r\nAUTH\r\n$' + Buffer.byteLength(password) + '\r\n' + password + '\r\n'
-  return new Promise((resolve) => {
-    const socket = createConnection({ host: url.hostname, port: Number(url.port || 6379) })
-    const timer = setTimeout(() => finish(false), 2000)
-    function finish(ready: boolean) {
-      clearTimeout(timer)
-      socket.destroy()
-      resolve(ready)
-    }
-    let received = ''
-    socket.on('error', () => finish(false))
-    socket.on('end', () => finish(false))
-    socket.on('connect', () => socket.write(auth + '*1\r\n$4\r\nPING\r\n'))
-    socket.on('data', (chunk) => {
-      received += chunk.toString()
-      if (received.endsWith('+PONG\r\n')) finish(received === '+OK\r\n+PONG\r\n')
-      else if (received.includes('-') || received.length > 64) finish(false)
-    })
+async function pingRedis(endpoint: string) {
+  const client = new Redis(endpoint, {
+    connectTimeout: 1200,
+    commandTimeout: 1800,
+    maxRetriesPerRequest: 0,
+    retryStrategy: () => null,
   })
+  client.on('error', () => { })
+  try {
+    return (await client.ping()) === 'PONG'
+  } finally {
+    client.disconnect()
+  }
 }
 
+// 系统运行状态检查服务
 @Injectable()
 export class HealthService implements OnModuleDestroy {
   private readonly db = openDatabase()
@@ -57,8 +51,8 @@ export class HealthService implements OnModuleDestroy {
         api: true,
         database:
           db.status === 'fulfilled' &&
-          db.value[0] === 4 &&
-          db.value[1] === 4 &&
+          db.value[0] === 5 &&
+          db.value[1] === 5 &&
           db.value[2] > 0 &&
           db.value[3] > 0,
         cache: redis.status === 'fulfilled' && redis.value,
@@ -75,40 +69,45 @@ export class HealthService implements OnModuleDestroy {
 @ApiTags('系统运行状态')
 @Controller('health')
 export class HealthController {
-  constructor(@Inject(HealthService) private readonly health: HealthService) {}
-
-  @Get()
-  @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: '检查应用接口、数据库、缓存及对象存储' })
-  @ApiOkResponse({
-    description: '检查完成，各依赖可用性以服务字段为准',
-    schema: {
-      type: 'object',
-      required: ['requestId', 'data'],
-      properties: {
-        requestId: { type: 'string', format: 'uuid' },
-        data: {
-          type: 'object',
-          required: ['checkedAt', 'services', 'databaseMode'],
-          properties: {
-            checkedAt: { type: 'string', format: 'date-time' },
-            databaseMode: { type: 'string', enum: ['sqlite', 'postgresql'] },
-            services: {
-              type: 'object',
-              required: ['api', 'database', 'cache', 'storage'],
-              properties: {
-                api: { type: 'boolean', description: '应用接口' },
-                database: { type: 'boolean', description: '数据库、业务表及初始账号' },
-                cache: { type: 'boolean', description: '缓存' },
-                storage: { type: 'boolean', description: '对象存储' },
-              },
-            },
-          },
-        },
-      },
-    },
-  })
-  report() {
-    return this.health.check()
+  constructor(
+    @Inject(HealthService) private readonly health: HealthService,
+    @Inject(Access) private readonly access: Access,
+  ) { }
+  private last?: HealthReport['services']
+  private readonly changes: { key: string; ready: boolean; time: string }[] = []
+  @Get('live') live() {
+    return { alive: true }
+  }
+  private async probe() {
+    const result = await this.health.check()
+    for (const [key, ready] of Object.entries(result.services)) {
+      if (
+        (this.last && this.last[key as keyof HealthReport['services']] !== ready) ||
+        (!this.last && !ready)
+      )
+        this.changes.unshift({ key, ready, time: result.checkedAt })
+    }
+    this.changes.splice(12)
+    this.last = result.services
+    return result
+  }
+  @Get(['', 'ready']) async report() {
+    const { services } = await this.probe()
+    if (!services.database) throw new Problem('服务暂未就绪', 503)
+    return { ready: true, degraded: !services.cache || !services.storage }
+  }
+  @Get('details') details(@Req() req: Request) {
+    return this.access.run(req, '运行监控', '查看运行监控', async (c) => {
+      const report = await this.probe()
+      const pending = await c.tx.bill.count({ where: { status: { in: ['待退款', '待核对'] } } })
+      const pool = demo
+        ? null
+        : (
+          await c.tx.$queryRawUnsafe<{ connections: number }[]>(
+            'SELECT count(*)::int AS connections FROM pg_stat_activity WHERE datname=current_database() AND usename=current_user',
+          )
+        )[0]?.connections
+      return { ...report, metrics: { ...measurements(), pending, pool }, changes: this.changes }
+    })
   }
 }

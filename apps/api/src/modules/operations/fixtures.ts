@@ -6,6 +6,7 @@ const roles: Record<RoleCode, string> = {
   DEPARTMENT_DIRECTOR: '科室主任',
   DOCTOR: '医生',
   NURSE: '护士',
+  CASHIER: '收费员',
 }
 const people: [string, string, RoleCode, string[], number][] = [
   ['10001', '周明远', 'SUPER_ADMIN', [], 0],
@@ -30,7 +31,9 @@ export async function seed(db: PrismaClient, password: string, local: boolean) {
       for (const [code, displayName] of Object.entries(roles)) {
         const role = code as RoleCode
         if (local) await tx.role.create({ data: { code: role, displayName } })
-        await tx.policy.create({ data: { role, denied: [] } })
+        await tx.policy.create({
+          data: { role, denied: role === 'CASHIER' ? ['账号激活', '退费确认'] : [] },
+        })
       }
       const hospital = await tx.hospital.create({
         data: {

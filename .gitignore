@@ -9,3 +9,5 @@ dist/
 *.log
 coverage/
 .pnpm-store/
+
+.hos-portal.key

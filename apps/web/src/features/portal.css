@@ -1,0 +1,220 @@
+.portal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: #edf4f6;
+  border-radius: 11px;
+  padding: 5px;
+  width: fit-content;
+  margin-bottom: 20px;
+}
+.portal-tabs > * {
+  padding: 8px 15px;
+  border-radius: 8px;
+  font-weight: 550;
+  color: #506176;
+}
+.portal-tabs [aria-pressed='true'],
+.portal-tabs strong {
+  background: white;
+  color: var(--teal);
+  box-shadow: 0 2px 6px #17484b12;
+}
+.portal-tabs button:hover,
+.portal-tabs a:hover {
+  color: var(--teal);
+}
+.login .portal-tabs {
+  width: 100%;
+}
+.login .portal-tabs > * {
+  flex: 1;
+  text-align: center;
+}
+.portal .filters > .portal-tabs {
+  margin: 0;
+}
+.portal .portal-stat {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.portal .portal-stat strong {
+  font-size: clamp(21px, 1.85vw, 34px);
+}
+.portal .portal-stat:first-child {
+  --accent: #009f92;
+  --pale: #e0f7f2;
+}
+.portal .portal-stat:first-child span {
+  background: #e0f7f2;
+}
+.portal button.portal-stat:hover,
+.portal-item.picked,
+button.portal-item:hover {
+  border-color: #72c7bd;
+  background: #f0fbf9;
+}
+.portal-columns,
+.portal-grid {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: minmax(0, 1.8fr) minmax(290px, 1fr);
+}
+.portal-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+}
+.portal-grid .secondary {
+  color: var(--teal);
+  min-height: 58px;
+  background: #f6fbfb;
+  border-color: #dcefed;
+}
+.portal-columns:not(.order-list),
+.portal fieldset > .panel + .panel,
+.portal-form + .portal-form {
+  margin-top: var(--gap);
+}
+.portal-columns + .panel {
+  margin-top: var(--gap);
+}
+.portal small,
+.login label small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  font-weight: 400;
+  white-space: normal;
+}
+.portal .filters :is(select, input),
+.title > select {
+  width: auto;
+  max-width: 100%;
+}
+.portal fieldset {
+  min-width: 0;
+}
+.portal-item {
+  display: block;
+  padding: 15px;
+  text-align: left;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.portal-form,
+.portal-form label {
+  display: grid;
+  gap: 12px;
+  color: var(--body);
+  font-weight: 550;
+  min-width: 0;
+}
+.portal-form label {
+  gap: 6px;
+}
+.portal-form input,
+.portal-form select {
+  min-width: 0;
+  width: 100%;
+}
+.portal-form input[type='checkbox'] {
+  width: auto;
+}
+.portal-form {
+  gap: 18px;
+}
+.portal p,
+.portal-print p {
+  margin-block: 12px;
+}
+.portal td {
+  white-space: normal;
+  overflow-wrap: break-word;
+  min-width: 82px;
+}
+.portal .order-list {
+  grid-template-columns: minmax(250px, 1fr) minmax(0, 1.6fr);
+}
+.portal-ring {
+  height: 144px;
+  width: 144px;
+  margin: 18px auto;
+  border-radius: 50%;
+  mask: radial-gradient(closest-side, transparent 66%, black 67%);
+}
+.portal-trend {
+  max-width: 760px;
+  margin: auto;
+}
+.portal-trend svg {
+  width: 100%;
+}
+@media (max-width: 1140px) {
+  .portal-columns,
+  .portal .order-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .portal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .portal-tabs > * {
+    padding: 7px 10px;
+  }
+  .portal .portal-stat strong {
+    font-size: 20px;
+  }
+  .portal-form label {
+    width: 100%;
+  }
+}
+@media print {
+  body:has(.portal-print) * {
+    visibility: hidden;
+  }
+  body:has(.portal-print) :is(.portal-print, .portal-print *) {
+    visibility: visible;
+  }
+  body:has(.portal-print) :is(.modal, .workspace, .shell, .content, .panel, fieldset) {
+    position: static;
+    transform: none;
+    max-height: none;
+    width: auto;
+    overflow: visible;
+    display: block;
+    margin: 0;
+    padding: 0;
+  }
+  body:has(.portal-print) .portal-print {
+    position: absolute;
+    inset: 0;
+    background: white;
+    padding: 24px;
+    height: fit-content;
+  }
+  body:has(.portal-print) .table-wrap {
+    overflow: visible;
+  }
+}
+
+.patient-channel {
+  display: flex;
+  gap: 22px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.patient-channel button {
+  padding: 8px 2px;
+  color: var(--muted);
+  font-weight: 550;
+  border-bottom: 2px solid transparent;
+}
+.patient-channel button[aria-pressed='true'] {
+  color: var(--teal);
+  border-color: var(--teal);
+}
