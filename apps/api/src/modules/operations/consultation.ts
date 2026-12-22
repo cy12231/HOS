@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { serial } from './identifiers'
 import { check, fields, found, str, ver, type Context } from './access'
 import { visit } from './clinical'
 import { resolveLine } from './billing'
@@ -35,7 +35,7 @@ export async function confirmCharge(c: Context, b: Body) {
   const bill = await tx.bill.create({
     data: {
       consultationId: charge.id,
-      number: 'SF' + randomUUID().replaceAll('-', '').slice(0, 16),
+      number: serial('SF'),
       amount,
       departmentId: c.departmentId,
       patientId: v.patientId,

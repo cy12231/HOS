@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { serial } from './identifiers'
 import type { Patient, ClinicSlot } from '@prisma/client'
 import { check, fields, found, valid, type Tx } from './access'
 import { localDay } from './database'
@@ -6,7 +6,6 @@ import { cancelRegistration, uid, type Body } from './outpatient'
 import { checkInFor } from './queue'
 import { fingerprint } from './portal-key'
 
-export const serial = (prefix: string) => prefix + randomBytes(8).toString('hex').toUpperCase()
 export type Desk = { actor: string; windowId: string; windowName: string }
 export const online: Desk = {
   actor: '线上自助',

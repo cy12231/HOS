@@ -144,10 +144,16 @@ export async function report(c: Context, q: Record<string, unknown>) {
   const today = localDay()
   const overview = q.view === 'overview'
   check(c.can(overview ? '科室概览' : '运营统计'), 403, '无权查看科室报告')
-  const to = date(q.to ?? today),
-    from = date(q.from ?? to)
+  let to = date(q.to ?? today)
+  let from = date(q.from ?? (overview ? localDay(new Date(+midnight(to) - 6 * 86400000)) : to))
+  if (overview) {
+    // 兼容旧客户端传入的日期跨度，概览始终以服务器的上海业务日为结束日期。
+    const span = +midnight(to) - +midnight(from)
+    check(span >= 0 && span <= 6 * 86400000, 400, '科室概览仅支持最近七天')
+    to = today
+    from = localDay(new Date(+midnight(today) - span))
+  }
   const range = windowFor(from, to)
-  if (overview) check(to === today && +range.lt - +range.gte <= 7 * 86400000)
   const where = { ...scope(c), startedAt: range }
   const visits = await c.tx.encounter.findMany({
     where,

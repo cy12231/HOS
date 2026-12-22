@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { sessionEvents } from '../apps/web/src/features/session-events'
 import { ApiError, loadWorkspace, request } from '../apps/web/src/features/api'
 
 test('工作区连接重置后只重试读取，保留已登录会话', async (t) => {
@@ -49,4 +50,56 @@ test('会话切换中止旧工作区请求', async (t) => {
   })
   await assert.rejects(loadWorkspace(controller.signal), { name: 'AbortError' })
   assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('同一身份的标签页同步登录和退出，患者与职工互不影响', { timeout: 3000 }, async (t) => {
+  for (const name of ['hos.session', 'hos-patient'] as const) {
+    const send = sessionEvents(name, () => assert.fail('发送方不应收到自己的通知'))
+    const other = sessionEvents(name === 'hos.session' ? 'hos-patient' : 'hos.session', () =>
+      assert.fail('跨身份通知'),
+    )
+    let count = 0
+    const synced = Promise.withResolvers<void>()
+    const receive = sessionEvents(name, () => {
+      if (++count === 2) synced.resolve()
+    })
+    const close = () => {
+      receive.close()
+      send.close()
+      other.close()
+    }
+    t.after(close)
+    send.postMessage('login')
+    send.postMessage('logout')
+    await synced.promise
+    close()
+  }
+})
+
+test('浏览器无广播通道时通过存储事件刷新，关闭页面后解绑', () => {
+  const original = globalThis.BroadcastChannel
+  const target = new EventTarget()
+  const dispatch = (key: string, newValue: string | null) =>
+    target.dispatchEvent(Object.assign(new Event('storage'), { key, newValue }))
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: Object.assign(target, {
+      localStorage: { setItem: dispatch, removeItem: (key: string) => dispatch(key, null) },
+    }),
+  })
+  Reflect.deleteProperty(globalThis, 'BroadcastChannel')
+  try {
+    let count = 0
+    const staff = sessionEvents('hos.session', () => count++)
+    const patient = sessionEvents('hos-patient', () => assert.fail('跨身份通知'))
+    staff.postMessage('logout')
+    assert.equal(count, 1)
+    staff.close()
+    dispatch('hos.session.event', 'login')
+    assert.equal(count, 1)
+    patient.close()
+  } finally {
+    globalThis.BroadcastChannel = original
+    Reflect.deleteProperty(globalThis, 'window')
+  }
 })

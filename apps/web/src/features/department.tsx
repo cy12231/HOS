@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import {
   periods,
-  today,
+  shiftDay,
   useHospital,
   type Shift,
   type Patient,
@@ -44,7 +44,7 @@ type Member = User & {
   enabled: boolean
 }
 function Personnel() {
-  const { user, save } = useHospital()
+  const { user, save, data } = useHospital()
   const [keyword, search] = useState(''),
     [role, setRole] = useState(''),
     [status, setStatus] = useState('')
@@ -79,9 +79,9 @@ function Personnel() {
                   ? '账号停用'
                   : !u.active
                     ? '停用'
-                    : u.validFrom > today()
+                    : u.validFrom > data.businessDay
                       ? '待生效'
-                      : u.validUntil && u.validUntil < today()
+                      : u.validUntil && u.validUntil < data.businessDay
                         ? '已到期'
                         : '启用',
                 <div key="edit" className="row">
@@ -161,6 +161,7 @@ function Personnel() {
 }
 
 type Report = {
+  to: string
   shifts: Record<string, number> | null
   bookings: number
   remaining: number
@@ -231,11 +232,11 @@ function Trend({ trend }: { trend: Report['trend'] }) {
 }
 
 export function Schedule({
-  compact = false,
+  compactDay,
   department,
   initialStaff = '',
 }: {
-  compact?: boolean
+  compactDay?: string
   department?: Dept
   initialStaff?: string
 }) {
@@ -243,7 +244,8 @@ export function Schedule({
   const path = department
     ? '/departments/' + encodeURIComponent(department.id) + '/schedules'
     : '/schedules'
-  const [day, setDay] = useState(() => (department?.active ? '' : today()))
+  const [chosenDay, setDay] = useState(() => (department?.active ? '' : data.businessDay))
+  const day = compactDay ?? chosenDay
   const readOnly = department?.active === false
   const [edit, setEdit] = useState<Shift | 'new' | null>(null)
   const current = edit === 'new' ? null : edit
@@ -260,8 +262,8 @@ export function Schedule({
   >(path, day ? { day, staff: selected } : { range: 'upcoming', staff: selected })
   const members = staff.filter((s) => s.active && ['医生', '护士'].includes(s.role))
   const [remove, setRemove] = useState<Shift | null>(null)
-  if (compact && error) return <p role="alert">{error}</p>
-  if (compact)
+  if (compactDay && error) return <p role="alert">{error}</p>
+  if (compactDay)
     return (
       <section className="panel roster">
         <div className="row between">
@@ -358,7 +360,7 @@ export function Schedule({
             type="date"
             value={day}
             onChange={(e) => {
-              setDay(e.target.value || (department ? '' : today()))
+              setDay(e.target.value || (department ? '' : data.businessDay))
               setSelected('')
             }}
           />
@@ -371,7 +373,7 @@ export function Schedule({
           <button
             className="secondary"
             onClick={() => {
-              setDay(today())
+              setDay(data.businessDay)
               setSelected('')
             }}
           >
@@ -433,7 +435,7 @@ export function Schedule({
               options: value?.choices ?? [],
               value: current?.staff,
             },
-            { name: '日期', type: 'date', value: current?.day ?? (day || today()) },
+            { name: '日期', type: 'date', value: current?.day ?? (day || data.businessDay) },
             { name: '班次', options: periods, value: current?.period },
           ]}
           submit={async (f) => {
@@ -444,7 +446,7 @@ export function Schedule({
               '排班已保存',
             )
             setSelected('')
-            if (day || f.日期! < today()) setDay(f.日期!)
+            if (day || f.日期! < data.businessDay) setDay(f.日期!)
           }}
         />
       )}
@@ -524,7 +526,7 @@ export function Patients() {
   const [from, setFrom] = useState(''),
     [to, setTo] = useState('')
   const [detail, setDetail] = useState<Patient | null>(null)
-  const { staff } = useHospital()
+  const { staff, data } = useHospital()
   const nursing = page === '护理工作台' || page === '护理患者'
   const supervision = page === '业务监管'
   const { rows, remote, error, loading } = useList<Patient>('/patients', {
@@ -557,8 +559,8 @@ export function Patients() {
           <button
             className="secondary"
             onClick={() => {
-              setFrom(today())
-              setTo(today())
+              setFrom(data.businessDay)
+              setTo(data.businessDay)
             }}
           >
             今天
@@ -650,10 +652,12 @@ export function Patients() {
 function Overview() {
   const { page, data, user, allowed } = useHospital()
   const overview = page === '科室概览'
-  const [from, start] = useState(() => today(-6)),
-    [to, end] = useState(() => today())
+  const [from, start] = useState(() => shiftDay(data.businessDay, -6)),
+    [to, end] = useState(() => data.businessDay)
   const { value, error } = useQuery<Report>(
-    '/reports/department?from=' + from + '&to=' + to + (overview ? '&view=overview' : ''),
+    overview
+      ? '/reports/department?view=overview'
+      : '/reports/department?from=' + from + '&to=' + to,
   )
   const dept = data.departments.find((d) => d.id === user.dept)
   return (
@@ -663,7 +667,7 @@ function Overview() {
           overview ? (
             <div className="date">
               <CalendarDays size={18} />
-              {today()}
+              {value?.to ?? data.businessDay}
             </div>
           ) : undefined
         }
@@ -694,8 +698,8 @@ function Overview() {
               key={n}
               className="secondary"
               onClick={() => {
-                start(today(1 - n))
-                end(today())
+                start(shiftDay(data.businessDay, 1 - n))
+                end(data.businessDay)
               }}
             >
               {n === 1 ? '今天' : '近' + n + '日'}
@@ -743,7 +747,7 @@ function Overview() {
               <h2>{overview ? '近七日' : '所选时段'}接诊趋势（次）</h2>
               <Trend trend={value.trend} />
             </section>
-            {overview && allowed('科室排班') && <Schedule compact />}
+            {overview && allowed('科室排班') && <Schedule compactDay={value.to} />}
           </div>
           <section className="panel">
             <h2>{overview ? '今日' : ''}医生接诊情况</h2>

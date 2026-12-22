@@ -173,6 +173,10 @@ export class CashierController {
             }
           }
           const value = str(query, 48).toUpperCase()
+          // 早期就诊号为大写 J 加小写十六进制串，仍需精确匹配。
+          const encounterNumbers = value.startsWith('J')
+            ? [value, 'J' + value.slice(1).toLowerCase()]
+            : [value]
           const p = found(
             await tx.patient.findFirst({
               where: {
@@ -184,7 +188,7 @@ export class CashierController {
                         OR: [
                           { number: value },
                           { registrations: { some: { number: value } } },
-                          { encounters: { some: { number: value } } },
+                          { encounters: { some: { number: { in: encounterNumbers } } } },
                         ],
                       }
                     : { number: value }),

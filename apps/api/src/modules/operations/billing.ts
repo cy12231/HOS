@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { serial } from './identifiers'
 import { check, found, ver, type Context } from './access'
 export type Line = {
   code: string
@@ -34,7 +34,7 @@ export async function billEntry(c: Context, entryId: string, patientId: string, 
   check(Number.isSafeInteger(amount) && amount <= 2147483647, 400, '金额超出范围')
   await c.tx.bill.create({
     data: {
-      number: 'SF' + randomUUID().replaceAll('-', '').slice(0, 16),
+      number: serial('SF'),
       patientId,
       departmentId: c.departmentId,
       entryId,

@@ -2,7 +2,7 @@ import { Workload } from './workload'
 import { Consultations } from './consultations'
 import { Fragment, useState } from 'react'
 import { CircleUserRound, RefreshCw } from 'lucide-react'
-import { today, useHospital, type Patient } from './model'
+import { useHospital, type Patient } from './model'
 import { useList, useQuery } from './api'
 import { Badge, Empty, Modal, SearchBox, Table, Title } from './ui'
 import { Patients } from './department'
@@ -207,7 +207,7 @@ function Clinic() {
   const { page, allowed, data } = useHospital()
   const [seen, setSeen] = useState(page === '电子病历')
   const [keyword, search] = useState('')
-  const [day, setDay] = useState(today())
+  const [day, setDay] = useState(data.businessDay)
   const [revision, refresh] = useState(0)
   const [selected, select] = useState('')
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
@@ -264,7 +264,7 @@ function Clinic() {
               aria-label="就诊日期"
               value={day}
               onChange={(e) => {
-                setDay(e.target.value || today())
+                setDay(e.target.value || data.businessDay)
                 search('')
               }}
             />

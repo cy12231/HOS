@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { serial } from './identifiers'
 import { check, changed, fields, found, str, ver, type Context } from './access'
 import { localDay } from './database'
 import { cancelRegistration, uid, type Body } from './outpatient'
@@ -104,7 +104,7 @@ export async function checkInFor(tx: Context['tx'], departmentId: string, b: Bod
     where: { id: s.id, version: s.version },
     data: { sequence: { increment: 1 }, version: { increment: 1 } },
   })
-  const number = 'J' + randomUUID().replaceAll('-', '').slice(0, 15)
+  const number = serial('J').slice(0, 16)
   await tx.registration.update({
     where: { id: r.id, status: '待就诊' },
     data: { queueNo: slot.sequence, status: '候诊中' },

@@ -1,4 +1,5 @@
 'use client'
+import { sessionEvents } from '../../features/session-events'
 import { saveAttachment, type FileData } from '../../features/report-file'
 import { flushSync } from 'react-dom'
 import { useState, useEffect, useRef, type FormEvent } from 'react'
@@ -374,6 +375,7 @@ export default function PatientPage() {
     [focus, target] = useState(''),
     [detail, show] = useState({ name: '', id: '', text: '' })
   const submit = useSubmission()
+  const channel = useRef<ReturnType<typeof sessionEvents> | null>(null)
   const identity = useRef('')
   const locked = useRef(false),
     generation = useRef(0)
@@ -443,17 +445,18 @@ export default function PatientPage() {
         void load()
       }
     }
-    const bus = new BroadcastChannel('hos-patient')
-    bus.onmessage = () => {
+    const bus = sessionEvents('hos-patient', () => {
       generation.current++
       identity.current = ''
       set(undefined)
       show({ name: '', id: '', text: '' })
       go('就医首页')
-    }
+    })
+    channel.current = bus
     document.addEventListener('visibilitychange', refresh)
     return () => {
       generation.current++
+      channel.current = null
       bus.close()
       document.removeEventListener('visibilitychange', refresh)
     }
@@ -467,7 +470,16 @@ export default function PatientPage() {
     return () => clearTimeout(timer)
   }, [message])
   if (!ready) return <main className="empty">正在加载患者服务…</main>
-  if (!s) return <Login reload={load} message={message} />
+  if (!s)
+    return (
+      <Login
+        reload={async () => {
+          channel.current?.postMessage('login')
+          await load()
+        }}
+        message={message}
+      />
+    )
   const { patient: p, history, profile, registrations, readings } = s
   const send = <T,>(action: string, b: object) => submit<T>('/patient/' + action, s, b)
   const act: Act = async (action, b, success) => {
@@ -475,10 +487,10 @@ export default function PatientPage() {
     locked.current = true
     try {
       const r = await send<{ ticket?: string }>(action, b)
+      if (identity.current !== s.csrf) return false
       if (['password', 'mobile', 'email', 'logout'].includes(action)) {
-        const bus = new BroadcastChannel('hos-patient')
-        bus.postMessage('logout')
-        bus.close()
+        channel.current?.postMessage('logout')
+        identity.current = ''
         generation.current++
         set(undefined)
         go('就医首页', '', false)

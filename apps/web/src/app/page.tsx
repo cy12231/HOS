@@ -43,6 +43,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { sessionEvents } from '../features/session-events'
 import { Context, type Data } from '../features/model'
 import { ApiError, loadWorkspace, request } from '../features/api'
 import { Avatar, Modal, Editor } from '../features/ui'
@@ -289,7 +290,7 @@ export default function Home() {
   const [message, setMessage] = useState('')
   const [ready, setReady] = useState(false)
   const generation = useRef(0)
-  const channel = useRef<BroadcastChannel | null>(null)
+  const channel = useRef<ReturnType<typeof sessionEvents> | null>(null)
   const workspaceRequest = useRef<AbortController | null>(null)
   const [canReconnect, setCanReconnect] = useState(false)
   async function reload(afterLogin = false) {
@@ -346,21 +347,21 @@ export default function Home() {
       setDrawer(false)
     }
     update()
-    const bus = new BroadcastChannel('hos.session')
-    channel.current = bus
     const refresh = () => {
       setPopup('')
       setData(null)
       setReady(false)
       void reload()
     }
-    bus.onmessage = refresh
+    const bus = sessionEvents('hos.session', refresh)
+    channel.current = bus
     window.addEventListener('hos:refresh', refresh)
     void reload()
     window.addEventListener('hashchange', update)
     return () => {
       generation.current++
       workspaceRequest.current?.abort()
+      channel.current = null
       bus.close()
       window.removeEventListener('hos:refresh', refresh)
       window.removeEventListener('hashchange', update)

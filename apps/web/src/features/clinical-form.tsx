@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Price } from './outpatient'
 import { ApiError, useList, useQuery } from './api'
-import { today, uid, useHospital, type Patient } from './model'
+import { uid, useHospital, type Patient } from './model'
 import { Editor, Empty, Modal, SearchBox, Table, type Field } from './ui'
 
 export const titles = {
@@ -51,9 +51,9 @@ export function useClinicalWrite() {
 }
 
 function ChooseVisit({ choose, close }: { choose: (p: Patient) => void; close: () => void }) {
-  const { user, allowed } = useHospital()
+  const { user, allowed, data } = useHospital()
   const doctor = user.role === '医生'
-  const [day, setDay] = useState(today())
+  const [day, setDay] = useState(data.businessDay)
   const [keyword, search] = useState('')
   const { rows, remote, error, loading } = useList<Patient>('/patients', {
     view: 'queue',
@@ -68,7 +68,11 @@ function ChooseVisit({ choose, close }: { choose: (p: Patient) => void; close: (
         {(allowed('患者档案') || !doctor) && (
           <label>
             就诊日期{' '}
-            <input type="date" value={day} onChange={(e) => setDay(e.target.value || today())} />
+            <input
+              type="date"
+              value={day}
+              onChange={(e) => setDay(e.target.value || data.businessDay)}
+            />
           </label>
         )}
         <SearchBox value={keyword} onChange={search} placeholder="姓名、患者号或就诊号" />

@@ -170,6 +170,7 @@ export async function workspace(c: Context) {
     : []
   return {
     demo,
+    businessDay: localDay(),
     user: me,
     users,
     departments,

@@ -641,6 +641,7 @@ export function Vouchers({
     [status, filter] = useState(remote?.filters.status ?? ''),
     [id, select] = useState('')
   const [printed, remember] = useState<Record<string, string[]>>({})
+  const keyword = q.trim().toUpperCase()
   const p = list.find((x) => x.id === id)
   const prints = p ? [...p.prints, ...(printed[p.id] ?? [])] : []
   return (
@@ -691,7 +692,9 @@ export function Vouchers({
           .filter(
             (x) =>
               !!remote ||
-              ((x.number + x.ticket + x.patientNo).includes(q.trim().toUpperCase()) &&
+              ([x.number, x.ticket, x.patientNo].some((code) =>
+                code.toUpperCase().includes(keyword),
+              ) &&
                 (!day || x.day === day) &&
                 (!channel || x.channel === channel) &&
                 (!status || x.status === status)),

@@ -118,8 +118,8 @@ export type Department = {
 }
 export type Log = { actor: string; action: string; time: string; dept: string }
 
-export const today = (offset = 0) =>
-  new Date(Date.now() + 8 * 3600000 + offset * 86400000).toISOString().slice(0, 10)
+export const shiftDay = (day: string, offset: number) =>
+  new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10)
 export function clock() {
   return new Date().toLocaleTimeString('zh-CN', {
     hour12: false,
@@ -135,6 +135,7 @@ export const periods = ['早班', '中班', '晚班']
 export type Result<T> = { items: T[]; page: number; pageSize: number; total: number }
 export type Data = {
   demo: boolean
+  businessDay: string
   examAllowed: boolean
   user: User
   users: User[]

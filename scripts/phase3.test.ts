@@ -38,6 +38,18 @@ test('第三阶段 · 双科室接口验收', async (t) => {
   await t.test('AC-04 统计与分页口径、患者去重和跨科搜索', async () => {
     const list = await a('/patients?from=' + day + '&to=' + day + '&pageSize=2')
     const report = await a('/reports/department?from=' + day + '&to=' + day)
+    const overview = await a('/reports/department?view=overview')
+    assert.equal(overview.to, day)
+    assert.equal(overview.trend.length, 7)
+    assert.equal(overview.total, report.total)
+    const legacy = await a('/reports/department?view=overview&from=2020-01-01&to=2020-01-07')
+    assert.deepEqual(legacy, overview)
+    await a(
+      '/reports/department?view=overview&from=2020-01-01&to=2020-01-08',
+      'GET',
+      undefined,
+      400,
+    )
     assert.equal(list.total, 12)
     assert.equal(list.items.length, 2)
     assert.equal(list.total, report.total)

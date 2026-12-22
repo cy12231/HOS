@@ -1,7 +1,8 @@
 import { check, fields, found, str, date, digest, type Tx } from './access'
-import { localDay } from './database'
+import { demo, localDay } from './database'
 import { uid, type Body } from './outpatient'
-import { arrive, serial, online, type Desk } from './registration'
+import { serial } from './identifiers'
+import { arrive, online, type Desk } from './registration'
 import { pagination } from './queries'
 import type { Bill, Prisma } from '@prisma/client'
 type Line = { name: string; price: number; quantity: number; unit: string }
@@ -245,7 +246,9 @@ export async function receiptPage(tx: Tx, d: Desk, b: Body) {
   fields(b, 'keyword', 'day', 'channel', 'status', 'page', 'pageSize')
   if (!Object.keys(b).length) return { payments: await receipts(tx, d) }
   const { skip, take, page } = pagination(b)
-  const q = str(b.keyword ?? '', 80, true).toUpperCase()
+  const q = str(b.keyword ?? '', 80, true)
+  // 兼容历史小写单号。SQLite 的 LIKE 对 ASCII 已忽略大小写。
+  const match = demo ? { contains: q } : { contains: q, mode: 'insensitive' as const }
   const status = str(b.status ?? '', 16, true)
   check(['', '有效', '已全退', '部分退费', '已退款'].includes(status))
   const criteria: Prisma.PaymentWhereInput = {
@@ -261,11 +264,7 @@ export async function receiptPage(tx: Tx, d: Desk, b: Body) {
             ? { status: '已退款' }
             : undefined,
     OR: q
-      ? [
-          { ticket: { contains: q } },
-          { bill: { number: { contains: q } } },
-          { bill: { patient: { number: { contains: q } } } },
-        ]
+      ? [{ ticket: match }, { bill: { number: match } }, { bill: { patient: { number: match } } }]
       : undefined,
   }
   const payments = await receipts(tx, d, { criteria, skip, take })

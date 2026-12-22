@@ -217,6 +217,10 @@ test('PostgreSQL · 空库联调', async (t) => {
       await admin(action + 'price', 'POST', charge)
       const item = await db.chargeItem.findUniqueOrThrow({ where: { code: charge.code } })
       const day = localDay()
+      assert.equal((await admin('/me')).businessDay, day)
+      const overview = await head('/reports/department?view=overview')
+      assert.equal(overview.to, day)
+      assert.equal(overview.trend.length, 7)
       const shift = await head('/schedules', 'POST', { staff: '10028', day, period: '中班' })
       const slot = await head(action + 'slot', 'POST', {
         shiftId: shift.id,
@@ -437,6 +441,11 @@ test('PostgreSQL · 空库联调', async (t) => {
       const personal = { query: state.patient.number }
       const list = await post('orders', personal)
       assert.equal(list.bills.length, 5)
+      assert.equal((await post('orders', { query: number.toLowerCase() })).bills.length, 5)
+      for (const b of list.bills) assert.match(b.number, /^SF[0-9A-F]{16}$/)
+      // 在隔离库中模拟升级前生成的收费单，验证历史流水也能搜索。
+      const legacyNumber = 'SFabcdef0123456789'
+      await owner.bill.update({ where: { id: list.bills[0].id }, data: { number: legacyNumber } })
       for (const b of list.bills) {
         const payment = { ...personal, id: b.id, amount: b.amount, channel: '现金' }
         await post('claim', { ...personal, id: b.id })
@@ -666,6 +675,19 @@ test('PostgreSQL · 空库联调', async (t) => {
       await head('/reports/workload', 'GET', undefined, 403)
       const allPayments = (await post('history', {})).payments
       assert.ok(allPayments.length > 1)
+      const legacyPayments = allPayments.filter(
+        (row: { number: string }) => row.number === legacyNumber,
+      )
+      assert.ok(legacyPayments.length)
+      for (const keyword of [
+        legacyNumber,
+        legacyNumber.toUpperCase(),
+        legacyNumber.toLowerCase(),
+        'AbCdEf0123',
+      ]) {
+        assert.deepEqual((await post('history', { keyword })).payments, legacyPayments)
+        assert.deepEqual((await post('tickets', { keyword })).payments, legacyPayments)
+      }
       const firstPage = await post('history', { page: '1', pageSize: '1' })
       assert.equal(firstPage.total, allPayments.length)
       assert.equal(firstPage.payments.length, 1)

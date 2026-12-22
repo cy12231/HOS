@@ -10,6 +10,11 @@ export default {
   agentRules: false,
   devIndicators: false,
   outputFileTracingRoot: root,
+  // Windows 开发机通常同时运行数据库和本地服务，限制构建时的并行内存开销。
+  experimental: {
+    ...(process.platform === 'win32' ? { cpus: 1 } : {}),
+    webpackMemoryOptimizations: true,
+  },
   async rewrites() {
     return [{ source: '/api/:path*', destination: 'http://127.0.0.1:' + port + '/api/:path*' }]
   },

@@ -121,7 +121,12 @@ test('患者自助与窗口共用号源、账单、退款与日结', async (t) =
     closing = await post('closing')
   await post('close', { day, stamp: closing.stamps[day], cash: 0 }, 409)
   await post('close', { day, stamp: closing.stamps[day], cash: bill.amount })
-  assert.equal((await post('tickets')).payments.length, 1)
+  const receipts = (await post('tickets')).payments
+  assert.equal(receipts.length, 1)
+  assert.deepEqual(
+    (await post('history', { keyword: receipts[0].number.toLowerCase() })).payments,
+    receipts,
+  )
   const now = await portal('state')
   assert.equal(now.payments.filter((x: { number: string }) => x.number === bill.number).length, 2)
   await portal('print', { id: now.payments[0].id })

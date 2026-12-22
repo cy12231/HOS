@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { today, useHospital } from './model'
+import { useHospital } from './model'
 import { useQuery } from './api'
 import { useClinicalWrite } from './clinical-form'
 import { Badge, Editor, Empty, Modal, Table, Title } from './ui'
@@ -26,8 +26,8 @@ type List = {
   shifts: { id: string; period: string; member: { user: { name: string } } }[]
 }
 export default function Slots({ department }: { department?: string }) {
-  const { page, user, go, allowed } = useHospital()
-  const [day, setDay] = useState(today())
+  const { page, user, go, allowed, data } = useHospital()
+  const [day, setDay] = useState(data.businessDay)
   const [editing, set] = useState<Slot | null>()
   const [details, show] = useState<Slot>()
   const save = useClinicalWrite()
@@ -61,9 +61,9 @@ export default function Slots({ department }: { department?: string }) {
             type="date"
             aria-label="出诊日期"
             value={day}
-            onChange={(e) => setDay(e.target.value || today())}
+            onChange={(e) => setDay(e.target.value || data.businessDay)}
           />
-          <button className="secondary" onClick={() => setDay(today())}>
+          <button className="secondary" onClick={() => setDay(data.businessDay)}>
             今天
           </button>
           {(canEdit || source) && allowed(canEdit ? '号源管理' : '门诊出诊') && (

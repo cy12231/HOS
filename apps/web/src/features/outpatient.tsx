@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { today, useHospital } from './model'
+import { useHospital } from './model'
 import { useQuery, request } from './api'
 import { useClinicalWrite, displayTime } from './clinical-form'
 import { Badge, Editor, Empty, Modal, Table, Title, type Field } from './ui'
@@ -530,7 +530,8 @@ type Finance = {
   pending: { number: string; amount: number; status: string; createdAt: string }[]
 }
 export function FinancePage() {
-  const [day, set] = useState(today())
+  const { data } = useHospital()
+  const [day, set] = useState(data.businessDay)
   const { value: v, error } = useQuery<Finance>('/outpatient/finance?day=' + day)
   const [tab, select] = useState('科室收入')
   const list = v?.payments ?? [],
@@ -604,7 +605,7 @@ export function FinancePage() {
             type="date"
             aria-label="营业日"
             value={day}
-            onChange={(e) => set(e.target.value || today())}
+            onChange={(e) => set(e.target.value || data.businessDay)}
           />
         }
       >
