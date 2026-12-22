@@ -22,6 +22,101 @@ test('患者自助与窗口共用号源、账单、退款与日结', async (t) =
     documentType: '护照',
     phone: '13812345678',
   }
+  await t.test('AC-16～18 建档字段、历史档案、同院复用、跨院隔离与脱敏', async () => {
+    const total = await db.patient.count()
+    for (const change of [
+      { name: '   ' },
+      { name: '测\u0085试' },
+      { sex: '' },
+      { birthDate: '2999-01-01' },
+      { birthDate: '2026-02-29' },
+      { document: 'A!1234' },
+      { phone: '123' },
+    ])
+      await post('duplicate', { ...info, ...change }, 400)
+    assert.equal(await db.patient.count(), total)
+    const before = () =>
+      Promise.all([
+        db.portalAccount.count(),
+        db.encounter.count(),
+        db.bill.count(),
+        db.clinicalEntry.count(),
+      ])
+    const counts = await before()
+    const one = { ...info, name: '吴', document: 'G2000001', phone: '' }
+    const result = await post('create', { ...one, proof: (await post('duplicate', one)).proof })
+    assert.equal(result.patient.name, '*')
+    assert.equal(result.patient.birthYear, '2000')
+    assert.equal(result.patient.phone, '')
+    assert.ok(!JSON.stringify(result).includes(one.birthDate))
+    assert.ok(!JSON.stringify(result).includes(one.document))
+    assert.deepEqual((await post('lookup', { query: result.id })).patient, result.patient)
+    assert.equal(
+      (await post('duplicate', { ...one, document: ' g2000001 ' })).patient.number,
+      result.id,
+    )
+    await post('duplicate', { ...one, name: '姓名冲突' }, 409)
+    await db.patient.updateMany({ where: { number: result.id }, data: { birthDate: null } })
+    const shared = { ...one, document: 'G2000002', phone: info.phone }
+    const duplicate = await post('duplicate', shared)
+    assert.equal(duplicate.similar, true)
+    await post('create', { ...shared, proof: duplicate.proof }, 409)
+    const confirmed = await post('create', {
+      ...shared,
+      proof: duplicate.proof,
+      reason: '已核对不同证件',
+    })
+    assert.notEqual(confirmed.id, result.id)
+    const { docHash } = await import('../apps/api/src/modules/operations/portal-identity')
+    const foreign = await db.hospital.create({
+      data: {
+        name: '异院测试',
+        address: '测试',
+        notice: '',
+        phone: '',
+        patients: {
+          create: {
+            name: info.name,
+            number: 'P9000000001',
+            sex: info.sex,
+            age: null,
+            birthDate: info.birthDate,
+            documentHash: docHash(info.documentType, info.document),
+          },
+        },
+      },
+    })
+    try {
+      await post('lookup', { query: 'P9000000001' }, 404)
+      await post('lookup', { query: info.document, documentType: info.documentType }, 404)
+      const check = await post('duplicate', info)
+      assert.equal(check.similar, false)
+      assert.ok(check.proof && !check.patient)
+    } finally {
+      await db.patient.deleteMany({ where: { hospitalId: foreign.id } })
+      await db.hospital.delete({ where: { id: foreign.id } })
+    }
+    assert.deepEqual(await before(), counts)
+  })
+  await t.test('AC-20 建档成功审计写入失败时一并回滚，原请求可重试', async () => {
+    const candidate = { ...info, name: '模拟回滚', document: 'B999111', phone: '' }
+    const { proof } = await post('duplicate', candidate)
+    const key = randomUUID()
+    const create = (status: number) =>
+      cashier('/cashier/create', 'POST', { windowId, ...candidate, proof }, status, key)
+    const count = await db.patient.count()
+    await db.$executeRaw`CREATE TRIGGER fail_filing_audit BEFORE INSERT ON audit_logs
+      WHEN NEW.result='成功' BEGIN SELECT RAISE(ABORT,'audit rollback test'); END`
+    try {
+      await create(503)
+    } finally {
+      await db.$executeRaw`DROP TRIGGER fail_filing_audit`
+    }
+    assert.equal(await db.patient.count(), count)
+    const saved = await create(201)
+    assert.equal((await create(201)).id, saved.id)
+    assert.equal(await db.patient.count(), count + 1)
+  })
   const { proof } = await post('duplicate', info)
   const { patient } = await post('create', { ...info, proof })
   assert.match(patient.number, /^P\d{10}$/)
@@ -112,10 +207,28 @@ test('患者自助与窗口共用号源、账单、退款与日结', async (t) =
     (x: { bill: { number: string } }) => x.bill.number === bill.number,
   )
   await portal('cancel', { id: r.id })
+  await portal('cancel', { id: r.id }, 409)
+  const pendingRefund = await db.refund.findFirstOrThrow({ where: { billId: bill.id } })
+  assert.equal(pendingRefund.status, '待核验')
+  assert.equal(pendingRefund.amount, bill.amount)
+  assert.equal(pendingRefund.windowId, windowId)
+  await post('review', { id: pendingRefund.id, approve: true }, 403, other)
   const refund = await post('refund', { query, id: bill.id, quantities: [1], reason: '退号' })
+  assert.equal(refund.id, pendingRefund.id)
+  assert.equal(await db.refund.count({ where: { billId: bill.id } }), 1)
   await post('review', { id: refund.id, approve: true }, 403, other)
   await db.policy.update({ where: { role: 'CASHIER' }, data: { denied: [] } })
   await post('review', { id: refund.id, approve: true }, 403)
+  // 模拟原路退款流水写入失败，审批结果与退款金额必须同时回滚。
+  await db.$executeRaw`CREATE TRIGGER fail_refund BEFORE INSERT ON payment_events
+    WHEN NEW.kind='退款' BEGIN SELECT RAISE(ABORT,'refund rollback test'); END`
+  try {
+    await post('review', { id: refund.id, approve: true }, 503, other)
+  } finally {
+    await db.$executeRaw`DROP TRIGGER fail_refund`
+  }
+  assert.equal((await db.refund.findUniqueOrThrow({ where: { id: refund.id } })).status, '待审核')
+  assert.equal(await db.payment.count({ where: { billId: bill.id, kind: '退款' } }), 0)
   await post('review', { id: refund.id, approve: true }, 201, other)
   const day = localDay(),
     closing = await post('closing')
@@ -132,6 +245,22 @@ test('患者自助与窗口共用号源、账单、退款与日结', async (t) =
   await portal('print', { id: now.payments[0].id })
   await portal('logout', {})
   await portal('state', undefined, 401)
+  const issueActivation = () =>
+    post('activate', { query: patient.number, verified: true, document: info.document })
+  const { registrationPatient } = await import('../apps/api/src/modules/operations/portal-identity')
+  const invalid = (activation: string) =>
+    assert.rejects(
+      db.$transaction((tx) => registrationPatient(tx, { number: patient.number, activation }, '')),
+      { status: 409 },
+    )
+  const old = await issueActivation()
+  const replaced = await issueActivation()
+  await invalid(old.code)
+  await db.activation.updateMany({
+    where: { patient: { number: patient.number } },
+    data: { expiresAt: new Date(Date.now() - 1000) },
+  })
+  await invalid(replaced.code)
   const { code: activation } = await post('activate', {
     query: patient.number,
     verified: true,
@@ -156,6 +285,7 @@ test('患者自助与窗口共用号源、账单、退款与日结', async (t) =
     password: '123456',
     confirm: '123456',
   })
+  await invalid(activation)
   const fresh = await portal('state')
   assert.equal(fresh.history.length, 0)
   await portal('print', { id: now.payments[0].id }, 404)
@@ -174,6 +304,44 @@ test('患者自助与窗口共用号源、账单、退款与日结', async (t) =
     await portal('checkin', { id: registered.id }, 409)
     assert.equal(await db.encounter.count({ where: { registrationId: registered.id } }), 1)
   }
+  await t.test('AC-29 零元号免付、未来预约不排队、爽约只释放一次', async () => {
+    const { doctorId, departmentId, itemId } = await db.clinicSlot.findUniqueOrThrow({
+      where: { id: free.id },
+    })
+    const slot = await db.clinicSlot.create({
+      data: {
+        doctorId,
+        departmentId,
+        itemId,
+        day: localDay(new Date(Date.now() + 2 * 86400000)),
+        start: '09:00',
+        end: '10:00',
+        capacity: 1,
+        room: '测试',
+        feeName: '测试免缴',
+        fee: 0,
+        status: '已发布',
+      },
+    })
+    const booking = await portal('book', { id: slot.id, version: slot.version })
+    const row = await db.registration.findUniqueOrThrow({
+      where: { number: booking.id },
+      include: { bill: true, encounter: true },
+    })
+    assert.equal(row.status, '待就诊')
+    assert.equal(row.bill?.status, '免缴')
+    assert.equal(row.encounter, null)
+    const { expire } = await import('../apps/api/src/modules/operations/registration')
+    for (let i = 0; i < 2; i++)
+      await db.$transaction((tx) =>
+        expire(tx, row.patientId, new Date(slot.day + 'T23:59:59+08:00')),
+      )
+    const missed = await db.registration.findUniqueOrThrow({ where: { id: row.id } })
+    assert.equal(missed.reason, '爽约')
+    assert.equal(missed.activeKey, null)
+    assert.equal(await db.audit.count({ where: { target: booking.id, action: '登记爽约' } }), 1)
+    assert.equal(await db.refund.count({ where: { billId: row.bill!.id } }), 0)
+  })
   const oldCookie = cookie
   await portal('password', { old: '123456', password: 'abcdef', confirm: 'abcdef' })
   cookie = oldCookie
@@ -351,4 +519,76 @@ test('患者注册、邮箱登录、密码重置与换绑', async (t) => {
   await sendEmailCode(emailIdentity(email), 'register', '123456')
   post.mock.mockImplementation(async () => new Response('', { status: 403 }))
   await assert.rejects(sendEmailCode(emailIdentity(email), 'register', '123456'), /邮件发送失败/)
+})
+
+test('AC-41 日结差异、过期预览、重复确认和跨日退费按分核对', async (t) => {
+  const { session, db, localDay } = await testHospital(t)
+  const { seedOutpatient } = await import('./demo-outpatient')
+  await seedOutpatient(db)
+  const cashier = await session('20001')
+  const w = (await cashier('/cashier/windows'))[0]
+  const desk = { actor: '20001', windowId: w.id, windowName: w.name }
+  const post = (action: string, body: object = {}, status = 201) =>
+    cashier('/cashier/' + action, 'POST', { windowId: w.id, ...body }, status)
+  const day = localDay(new Date(Date.now() - 86400000))
+  const { patientId, departmentId } = await db.bill.findFirstOrThrow()
+  const totals: Record<string, number> = {
+    微信: 520000,
+    支付宝: 310000,
+    银行卡: 206000,
+    现金: 200000,
+  }
+  let first = ''
+  for (const [channel, net] of Object.entries(totals)) {
+    const amount = net + (channel === '微信' ? 32000 : 0)
+    const bill = await db.bill.create({
+      data: {
+        patientId,
+        departmentId,
+        number: 'SF' + randomUUID(),
+        amount,
+        lines: [{ name: '模拟收费', quantity: 1, price: amount, unit: '次' }],
+        status: '已缴费',
+        payments: {
+          create: { ...desk, day, amount, channel, kind: '收费', ticket: 'PJ' + randomUUID() },
+        },
+      },
+    })
+    if (channel === '微信') first = bill.id
+  }
+  const preview = await post('closing')
+  const refund = (day: string, amount: number) =>
+    db.payment.create({
+      data: {
+        ...desk,
+        day,
+        amount,
+        channel: '微信',
+        kind: '退款',
+        ticket: 'TK' + randomUUID(),
+        billId: first,
+      },
+    })
+  await refund(day, 32000)
+  await post('close', { day, stamp: preview.stamps[day], cash: 200000 }, 409)
+  const confirm = { day, stamp: (await post('closing')).stamps[day], cash: 200000 }
+  await post('close', { ...confirm, cash: 199999 }, 409)
+  await post('close', confirm)
+  await post('close', confirm, 409)
+  const closing = await post('closing')
+  assert.equal(closing.closings.length, 1)
+  const result = closing.closings[0]
+  assert.equal(result.net, 1236000)
+  const net: Record<string, number> = {}
+  for (const e of result.snapshot.events)
+    net[e.channel] = (net[e.channel] ?? 0) + (e.kind === '收费' ? e.amount : -e.amount)
+  assert.deepEqual(net, totals)
+  await refund(localDay(), 100)
+  const later = await post('closing')
+  assert.deepEqual(later.closings, closing.closings)
+  assert.ok(
+    later.payments.some(
+      (p: { day: string; amount: number }) => p.day === localDay() && p.amount === 100,
+    ),
+  )
 })

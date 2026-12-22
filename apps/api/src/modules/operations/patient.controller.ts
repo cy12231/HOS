@@ -205,6 +205,7 @@ async function state(tx: Tx, p: Patient, a: PortalAccount, q: Body) {
     summaryCounts,
     patient: {
       ...summary(p),
+      birthDate: p.birthDate,
       name: p.name,
       phone: a.phoneTail ? '*******' + a.phoneTail : '',
       email: a.emailHint,

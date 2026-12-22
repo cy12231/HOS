@@ -1,3 +1,4 @@
+import { maskedName } from './privacy'
 import { check, changed, fields, flag, found, str, valid, ver, date, type Context } from './access'
 import { localDay } from './database'
 import { interval } from './roster'
@@ -140,7 +141,7 @@ export async function registry(c: Context, b: Body) {
     number: p.number,
     sex: p.sex,
     age: p.age,
-    name: p.name.slice(0, 1) + '**',
+    name: maskedName(p.name),
     account: p.account,
     history: p.events,
   }
@@ -479,10 +480,28 @@ export async function cancelRegistration(
     where: { id, NOT: { activeKey: null } },
     data: { status: '已取消', reason, activeKey: null },
   })
-  await c.tx.bill.updateMany({
+  const paid = await c.tx.bill.findFirst({
     where: { registrationId: id, status: '已缴费', amount: { gt: 0 } },
-    data: { status: '待退款' },
+    include: { payments: { where: { kind: '收费' } } },
   })
+  if (paid) {
+    await c.tx.bill.update({ where: { id: paid.id, status: '已缴费' }, data: { status: '待退款' } })
+    // 挂号费整单原路退。历史单缺少原收款流水时保留待退款，不能虚构收款窗口。
+    const payment = paid.payments[0]
+    if (payment && payment.amount === paid.amount) {
+      await c.tx.refund.create({
+        data: {
+          billId: paid.id,
+          amount: paid.amount,
+          quantities: [1],
+          reason,
+          windowId: payment.windowId,
+          actor: c.login,
+          status: '待核验',
+        },
+      })
+    }
+  }
   await c.tx.bill.updateMany({
     where: { registrationId: id, status: { in: ['待缴费', '免缴'] } },
     data: { status: '已关闭' },
@@ -492,7 +511,8 @@ export async function cancelRegistration(
       actor: c.login,
       patientId: r.patientId,
       kind: '挂号',
-      message: r.number + ' · ' + reason + '，挂号已取消。已支付费用转退费处理。',
+      message:
+        r.number + ' · ' + reason + '，挂号已取消。' + (paid ? '已支付费用转退费处理。' : ''),
     },
   })
 }

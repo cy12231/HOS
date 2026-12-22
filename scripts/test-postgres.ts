@@ -246,7 +246,23 @@ test('PostgreSQL · 空库联调', async (t) => {
       const { proof } = await post('duplicate', linkInfo)
       const createKey = randomUUID(),
         body = { ...linkInfo, proof }
+      // AC-15、19：撤销查档后联动隐藏建档和激活，恢复后两个请求同时建档。
+      await db.policy.update({ where: { role: 'CASHIER' }, data: { denied: ['患者查档'] } })
+      const restricted = await cashier('/me')
+      for (const page of ['患者查档', '新增患者', '账号激活'])
+        assert.ok(!restricted.permissions.includes(page))
+      await post('duplicate', linkInfo, 403)
+      await post('create', body, 403, createKey)
+      await post('activate', { query: 'P1001' }, 403)
+      await db.policy.update({ where: { role: 'CASHIER' }, data: { denied: [] } })
+      const parallel = await Promise.all(
+        [createKey, randomUUID()].map((k) =>
+          cashier('/cashier/create', 'POST', { windowId, ...body }, [201, 409], k),
+        ),
+      )
+      assert.ok(parallel.includes(201))
       const filed = await post('create', body, 201, createKey)
+      assert.equal(await db.patient.count({ where: { name: linkInfo.name } }), 1)
       const replay = await post('create', body, 201, createKey)
       assert.equal(filed.id, replay.id)
       await post('create', { ...body, name: '改动' }, 409, createKey)
@@ -375,8 +391,11 @@ test('PostgreSQL · 空库联调', async (t) => {
       const reg = (await portal('state')).registrations.find(
         (r: { status: string }) => r.status === '待就诊',
       )
-      await portal('checkin', { id: reg.id })
-      await portal('checkin', { id: reg.id }, 409)
+      const arrivals = await Promise.all(
+        [1, 2].map(() => portal('checkin', { id: reg.id }, [201, 409])),
+      )
+      assert.deepEqual(arrivals.sort(), [201, 409])
+      assert.equal(await db.encounter.count({ where: { registrationId: reg.id } }), 1)
       const visit = await db.encounter.findUniqueOrThrow({ where: { registrationId: reg.id } })
       const number = visit.number
       await head('/outpatient/assign', 'POST', { number, login: '10022' })
@@ -389,6 +408,37 @@ test('PostgreSQL · 空库联调', async (t) => {
       await doctor(action + 'encounter', 'POST', { number, action: '叫号' })
       const base = '/encounters/' + number + '/'
       await doctor(base + 'start', 'POST', {})
+      // AC-34：自测与护理记录分源展示，拒绝覆盖来源和跨人查询。
+      await nurse(base + 'vital-signs', 'POST', {
+        temperature: 36.4,
+        pulse: 71,
+        systolic: 120,
+        diastolic: 80,
+        weight: 65,
+        heartRate: 72,
+        glucose: 5.4,
+        measuredAt: new Date().toISOString(),
+      })
+      const measurements = {
+        '体温（℃）': '36.6',
+        '收缩压（毫米汞柱）': '110',
+        '舒张压（毫米汞柱）': '70',
+        '体重（千克）': '62',
+        '心率（次/分）': '70',
+        '血糖（毫摩尔/升）': '5.5',
+      }
+      await portal('reading', { ...measurements, source: '医护录入' }, 400)
+      await portal('reading', measurements)
+      const health = await portal('state?section=health')
+      assert.equal(health.readings.length, 2)
+      const bySource = Object.fromEntries(
+        health.readings.map((r: { source: string; details: object }) => [r.source, r.details]),
+      )
+      assert.equal(bySource.医护录入['体温（℃）'], 36.4)
+      for (const [field, value] of Object.entries(measurements)) {
+        assert.equal(bySource.本人填写[field], Number(value))
+        assert.ok(Number.isFinite(bySource.医护录入[field]))
+      }
       for (const kind of ['诊疗费', '检查费', '药品费', '护理费', '检验费']) {
         await admin(action + 'price', 'POST', {
           ...charge,
@@ -550,7 +600,15 @@ test('PostgreSQL · 空库联调', async (t) => {
       await post('refund', { ...returned, quantities: [2] }, 400)
       const rejected = await post('refund', returned)
       await second('/cashier/review', 'POST', { windowId, id: rejected.id, approve: false })
-      const accepted = await post('refund', returned)
+      const refundKeys = [randomUUID(), randomUUID()]
+      const requests = await Promise.all(
+        refundKeys.map((k) =>
+          cashier('/cashier/refund', 'POST', { windowId, ...returned }, [201, 409], k),
+        ),
+      )
+      assert.deepEqual([...requests].sort(), [201, 409])
+      const accepted = await post('refund', returned, 201, refundKeys[requests.indexOf(201)]!)
+      assert.equal(await db.refund.count({ where: { billId: rxBill.id, status: '待审核' } }), 1)
       const reviewKey = randomUUID()
       const review = { windowId, id: accepted.id, approve: true }
       const approved = await second('/cashier/review', 'POST', review, 201, reviewKey)
@@ -564,8 +622,15 @@ test('PostgreSQL · 空库联调', async (t) => {
       const closeKey = randomUUID(),
         confirm = { day, stamp: closing.stamps[day], cash: 7000 }
       await post('close', { ...confirm, cash: 1 }, 409)
-      const done = await post('close', confirm, 201, closeKey)
-      assert.equal((await post('close', confirm, 201, closeKey)).id, done.id)
+      const closeKeys = [closeKey, randomUUID()]
+      const submissions = await Promise.all(
+        closeKeys.map((k) =>
+          cashier('/cashier/close', 'POST', { windowId, ...confirm }, [201, 409], k),
+        ),
+      )
+      assert.deepEqual([...submissions].sort(), [201, 409])
+      const done = await post('close', confirm, 201, closeKeys[submissions.indexOf(201)]!)
+      assert.equal(await db.closing.count({ where: { actor: '20001', day, windowId } }), 1)
       assert.ok((await db.closing.findUniqueOrThrow({ where: { id: done.id } })).snapshot)
       const loadSlot = () => db.clinicSlot.findUniqueOrThrow({ where: { id: slot.id } })
       await head(action + 'source', 'POST', {
@@ -606,7 +671,15 @@ test('PostgreSQL · 空库联调', async (t) => {
       const linked = await register('13900000072', { number: filed.id, activation })
       assert.equal(linked.state.patient.number, filed.id)
       assert.equal(linked.state.history.length, 1)
+      assert.deepEqual((await linked.portal('state?section=health')).readings, [])
+      await linked.portal('profile', { profile: { 提醒: '关闭' }, notify: false })
+      const muted = await linked.portal('state')
+      assert.equal(muted.notify, false)
+      assert.deepEqual(muted.payments, linked.state.payments)
+      assert.equal((await portal('state')).notify, true)
       assert.equal(linked.state.payments.length, 2)
+      const published = await linked.portal('report', { id: linked.state.history[0].record })
+      assert.match(published.text, /模拟/)
       await linked.portal('report', { id: release }, 404)
       await linked.portal('attachment', { id: release }, 404)
       assert.equal(await db.portalAccount.count(), 2)
@@ -701,6 +774,13 @@ test('PostgreSQL · 空库联调', async (t) => {
         assert.equal(filtered.total, 1)
         assert.deepEqual(filtered.payments, [row])
       }
+      const original = allPayments.find((row: { kind: string }) => row.kind === '收费')
+      const print = { id: original.id }
+      assert.deepEqual(await post('print', print), { id: original.ticket, reprint: false })
+      assert.deepEqual(await post('print', print), { id: original.ticket, reprint: true })
+      const printed = await post('tickets', { keyword: original.ticket })
+      assert.equal(printed.payments[0].prints.length, 2)
+      assert.equal((await post('history', {})).payments.length, allPayments.length)
       if (phase5 || process.env.HOS_BENCH) {
         const optimized = phase5 || process.env.HOS_BENCH === 'after'
         for (const [name, fn] of [
@@ -732,6 +812,35 @@ test('PostgreSQL · 空库联调', async (t) => {
             (queryCount() - initial) / 20,
           )
         }
+      }
+      if (process.env.HOS_BENCH === 'concurrent') {
+        // 仅在本脚本创建的本地临时库中，五路读取各 20 次。
+        const durations: number[] = []
+        const start = performance.now()
+        const batches = await Promise.allSettled(
+          [
+            () => admin('/me'),
+            () => portal('state?section=home'),
+            () => portal('state?section=booking'),
+            () => post('history', { page: '1', pageSize: '6' }),
+            () => admin('/audits?page=1&pageSize=6'),
+          ].map(async (read) => {
+            for (let i = 0; i < 20; i++) {
+              const begin = performance.now()
+              await read()
+              durations.push(performance.now() - begin)
+            }
+          }),
+        )
+        for (const batch of batches) if (batch.status === 'rejected') throw batch.reason
+        durations.sort((a, b) => a - b)
+        assert.equal(durations.length, 100)
+        console.log(
+          '并发基准 5 路 100 请求 P95（毫秒）',
+          durations[94]!.toFixed(1),
+          '每秒请求数',
+          (100000 / (performance.now() - start)).toFixed(1),
+        )
       }
       const previous = await admin('/outpatient/config')
       const change = { expectedVersion: previous.version, holdMinutes: 14, checkInMinutes: 35 }

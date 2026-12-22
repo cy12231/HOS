@@ -1,3 +1,4 @@
+import { maskedName } from './privacy'
 import { check, fields, found, str, date, digest, type Tx } from './access'
 import { demo, localDay } from './database'
 import { uid, type Body } from './outpatient'
@@ -179,10 +180,20 @@ export async function requestRefund(tx: Tx, patientId: string, d: Desk, b: Body)
   )
   const amount = lines(bill).reduce((n, l, i) => n + l.price * quantities[i], 0)
   check(amount > 0, 400, '请选择退费项目和数量')
-  const { id } = await tx.refund.create({
-    data: { ...scope(d), billId: bill.id, amount, quantities, reason: str(b.reason, 180) },
+  const reason = str(b.reason, 180)
+  const pending = bill.refunds.find((r) => r.status === '待核验')
+  if (pending) {
+    check(bill.registration && pending.amount === amount, 409, '请核对退号申请与原挂号费')
+    return tx.refund.update({
+      where: { id: pending.id, status: '待核验' },
+      data: { ...scope(d), status: '待审核', reason: pending.reason + ' · ' + reason },
+      select: { id: true },
+    })
+  }
+  return tx.refund.create({
+    data: { ...scope(d), billId: bill.id, amount, quantities, reason },
+    select: { id: true },
   })
-  return { id }
 }
 export async function reviewRefund(tx: Tx, d: Desk, b: Body) {
   fields(b, 'id', 'approve')
@@ -316,7 +327,7 @@ export async function receipts(
       ticket: p.ticket,
       time: p.time,
       prints: p.prints.map((x) => x.time),
-      name: bill.patient.name.slice(0, 1) + '**',
+      name: maskedName(bill.patient.name),
       patientNo: bill.patient.number,
       number: bill.number,
       dept: bill.department.name,
@@ -368,7 +379,7 @@ export async function pending(tx: Tx, d: Desk) {
     orderBy: { createdAt: 'asc' },
   })
   return list.map((b) => ({
-    name: b.patient.name.slice(0, 1) + '**',
+    name: maskedName(b.patient.name),
     number: b.patient.number,
     dept: b.department.name,
     ref: b.registration?.number ?? b.entry?.encounter.number ?? b.consultation?.encounter.number,

@@ -185,6 +185,7 @@ export async function workspace(c: Context) {
     policyVersions: Object.fromEntries(policies.map((p) => [p.identity.displayName, p.version])),
     permissions: pages[role]
       .filter(can)
+      .filter((p) => !['新增患者', '账号激活'].includes(p) || can('患者查档'))
       .filter((p) => p !== '诊断管理' || can('电子病历'))
       .filter(
         (p) =>

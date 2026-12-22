@@ -404,16 +404,20 @@ function Permissions() {
         </p>
       )}
       {menus[role].map((name, i) => {
+        const needsLookup =
+          role === '收费员' &&
+          denied.includes('患者查档') &&
+          ['新增患者', '账号激活'].includes(name)
         const fixed = (!i && role !== '收费员') || name === '角色权限'
         return (
           <label className="check-row" key={name}>
             {name}
             <span>
-              {fixed ? '基础权限' : ''}
+              {fixed ? '基础权限' : needsLookup ? '需先启用患者查档' : ''}
               <input
                 type="checkbox"
-                disabled={fixed}
-                checked={!denied.includes(name)}
+                disabled={fixed || needsLookup}
+                checked={!needsLookup && !denied.includes(name)}
                 onChange={(e) => {
                   const next = e.target.checked
                     ? denied.filter((p) => p !== name)

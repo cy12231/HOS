@@ -26,6 +26,8 @@ import {
   Tabs,
   Booking,
   Registrations,
+  upcomingTab,
+  isUpcoming,
   Orders,
   Vouchers,
   Stats,
@@ -515,7 +517,7 @@ export default function PatientPage() {
     rx = history.flatMap((v) => v.prescriptions.map((r) => ({ ...r, visit: v })))
   const pending = s.bills.filter((b) => b.status === '待缴费'),
     upcoming = registrations
-      .filter((r) => ['待就诊', '候诊中'].includes(r.status))
+      .filter(isUpcoming)
       .sort((a, b) => (a.slot.day + a.slot.start).localeCompare(b.slot.day + b.slot.start))
   const events = (s.notify ? s.events : []).filter(
     (e) => !profile.提醒 || profile.提醒 === '全部' || profile.提醒.includes(e.kind),
@@ -714,7 +716,7 @@ export default function PatientPage() {
                 <>
                   <Stats
                     items={[
-                      ['待就诊', upcoming.length + ' 次', () => go('我的挂号')],
+                      ['待就诊', upcoming.length + ' 次', () => go('我的挂号', upcomingTab)],
                       ['待缴费用', money(s.summaryCounts?.due ?? 0), () => go('门诊缴费')],
                       [
                         '新出报告',
@@ -795,6 +797,7 @@ export default function PatientPage() {
               {page === '我的挂号' && (
                 <section className="panel">
                   <Registrations
+                    initialTab={tab}
                     list={registrations}
                     act={act}
                     pay={(n) => {
@@ -922,7 +925,7 @@ export default function PatientPage() {
                     onChange={choose}
                   />
                   {!tab || tab === '待缴费用' ? (
-                    <Orders list={pending} act={act} focus={focus} />
+                    <Orders list={pending} act={act} refresh={load} focus={focus} />
                   ) : (
                     <>
                       <Vouchers

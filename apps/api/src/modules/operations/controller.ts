@@ -23,7 +23,7 @@ import { assignments, transfer } from './assignments'
 @ApiTags('工作区与科室运营')
 @Controller()
 export class OperationsController {
-  constructor(@Inject(Access) private readonly access: Access) { }
+  constructor(@Inject(Access) private readonly access: Access) {}
   // 获取当前登录模式
   @Get('auth/mode') mode() {
     return { demo }
@@ -45,10 +45,16 @@ export class OperationsController {
     return this.access.run(r, '', '查看本人工作量', workload)
   }
   @Get('audits') audits(@Req() req: Request) {
-    return this.access.run(req, '操作日志', '查询操作日志', (c) => audits(c, req.query))
+    return this.access.run(
+      req,
+      '操作日志',
+      '查询操作日志',
+      (c) => audits(c, req.query),
+      'auditSnapshot',
+    )
   }
   @Get('me') me(@Req() r: Request) {
-    return this.access.run(r, '', '加载工作区', workspace)
+    return this.access.run(r, '', '加载工作区', workspace, 'auditSnapshot')
   }
   @Put('me/department') switchDepartment(@Req() r: Request) {
     return this.access.run(r, '', '切换科室', async (c) => {

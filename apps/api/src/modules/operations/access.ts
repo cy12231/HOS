@@ -284,8 +284,17 @@ export class Access {
     })
     return { version: 1 }
   }
-  async run<T>(req: Request, page: string, action: string, fn: (ctx: Context) => Promise<T>) {
+  async run<T>(
+    req: Request,
+    page: string,
+    action: string,
+    fn: (ctx: Context) => Promise<T>,
+    mode?: 'auditSnapshot',
+  ) {
     const db = this.db.client
+    // 工作区与日志查询读取审计表后还要追加本次访问记录。使用同一快照读取权限、列表和总数，
+    // 避免两个只读页面相互触发序列化冲突，审计仍与读取原子提交。
+    const snapshot = !demo && req.method === 'GET' && mode === 'auditSnapshot'
     const token = cookie(req)
     const event: Event = {
       requestId: req.res?.locals.requestId,
@@ -369,7 +378,7 @@ export class Access {
           })
           return value
         },
-        { isolationLevel: 'Serializable', timeout: 10000 },
+        { isolationLevel: snapshot ? 'RepeatableRead' : 'Serializable', timeout: 10000 },
       )
     } catch (e) {
       const code = (e as { code?: string }).code

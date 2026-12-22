@@ -1,3 +1,4 @@
+import { maskedName } from './privacy'
 import { createCipheriv, createDecipheriv, randomBytes, randomInt } from 'node:crypto'
 import type { Patient } from '@prisma/client'
 import { check, fields, found, str, type Tx } from './access'
@@ -29,9 +30,9 @@ export function summary(p: Patient) {
   }
   return {
     number: p.number,
-    name: p.name.slice(0, 1) + '**',
+    name: maskedName(p.name),
     sex: p.sex,
-    birthDate: p.birthDate,
+    birthYear: p.birthDate?.slice(0, 4) ?? null,
     age: p.birthDate ? years(p.birthDate) : p.age,
     document,
     phone: p.phoneTail ? '****' + p.phoneTail : '',
@@ -42,40 +43,50 @@ function years(day: string) {
   return +today.slice(0, 4) - +day.slice(0, 4) - Number(today.slice(5) < day.slice(5))
 }
 export function docHash(type: unknown, input: unknown, birth?: string) {
-  const doc = str(input, 20).toUpperCase()
+  check(typeof input === 'string' && !!input.trim(), 400, '请填写证件号码')
+  const doc = input.trim().toUpperCase()
   if (type === '居民身份证') {
     const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
     check(
       /^[1-9]\d{16}[\dX]$/.test(doc) &&
         doc[17] === '10X98765432'[weights.reduce((s, w, i) => s + w * Number(doc[i]), 0) % 11] &&
+        validBirth(doc.slice(6, 10) + '-' + doc.slice(10, 12) + '-' + doc.slice(12, 14)) &&
         (!birth || doc.slice(6, 14) === birth.replaceAll('-', '')),
       400,
       '身份证号码校验失败或出生日期不符',
     )
   } else
-    check(type === '护照' && /^[A-Z0-9]{5,20}$/.test(doc), 400, '护照号需为 5 至 20 位字母或数字')
+    check(
+      type === '护照' && /^[a-zA-Z0-9]{5,20}$/.test(input.trim()),
+      400,
+      '护照号需为 5 至 20 位字母或数字',
+    )
   return fingerprint(type, doc)
 }
 function patientNumber() {
   return 'P' + String(randomInt(1e10)).padStart(10, '0')
 }
+function validBirth(day: string) {
+  return (
+    /^\d{4}-\d\d-\d\d$/.test(day) &&
+    day >= '1800-01-01' &&
+    day <= localDay() &&
+    Number.isFinite(Date.parse(day)) &&
+    new Date(day).toISOString().startsWith(day)
+  )
+}
+
 export function basicInfo(b: Body) {
-  const name = str(b.name, 80),
-    sex = str(b.sex),
-    birthDate = str(b.birthDate)
+  const name = typeof b.name === 'string' ? b.name.trim() : ''
+  const sex = typeof b.sex === 'string' ? b.sex.trim() : ''
+  const birthDate = typeof b.birthDate === 'string' ? b.birthDate.trim() : ''
   check(
-    [...name].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127) &&
-      ['男', '女', '未知'].includes(sex),
-  )
-  check(
-    /^\d{4}-\d\d-\d\d$/.test(birthDate) &&
-      birthDate >= '1800-01-01' &&
-      birthDate <= localDay() &&
-      Number.isFinite(Date.parse(birthDate)) &&
-      new Date(birthDate).toISOString().startsWith(birthDate),
+    name.length > 0 && [...name].length <= 80 && !/\p{Cc}/u.test(name),
     400,
-    '请填写有效出生日期',
+    '姓名须为 1 至 80 个字符，不能包含控制字符',
   )
+  check(['男', '女', '未知'].includes(sex), 400, '请选择性别')
+  check(validBirth(birthDate), 400, '请填写有效出生日期')
   return { name, sex, birthDate, age: years(birthDate) }
 }
 
@@ -126,9 +137,10 @@ export async function filing(
 ) {
   fields(b, 'name', 'sex', 'birthDate', 'documentType', 'document', 'phone', 'reason', 'proof')
   const { name, sex, birthDate, age } = basicInfo(b)
-  const documentType = str(b.documentType),
-    phone = str(b.phone ?? '', 30, true).replace(/[\s-]/g, '')
+  const documentType = b.documentType,
+    phone = str(b.phone ?? '', 100, true).replace(/[\s-]/g, '')
   check(!phone || /^\+?\d{7,15}$/.test(phone), 400, '联系电话格式无效')
+  check(documentType === '居民身份证' || documentType === '护照', 400, '请选择证件类型')
   const documentHash = docHash(documentType, b.document, birthDate)
   const match = await tx.patient.findFirst({ where: { hospitalId, documentHash } })
   if (match) {
@@ -137,7 +149,7 @@ export async function filing(
       409,
       '身份信息冲突，请联系院内档案管理人员复核',
     )
-    return { patient: summary(match), message: '已建档，请使用原患者号' }
+    return { id: match.number, patient: summary(match), message: '已建档，请使用原患者号' }
   }
   const similar = !!(await tx.patient.findFirst({
     where: { hospitalId, name, sex, OR: [{ birthDate }, { birthDate: null }] },
@@ -156,7 +168,11 @@ export async function filing(
     }
   check(proof === b.proof, 409, '信息已变更，请重新查重')
   if (similar)
-    check(['已核对不同证件', '已核对原始档案'].includes(str(b.reason)), 409, '请先核实重名情况')
+    check(
+      ['已核对不同证件', '已核对原始档案'].includes(typeof b.reason === 'string' ? b.reason : ''),
+      409,
+      '请先核实重名情况',
+    )
   const p = await tx.patient.create({
     data: {
       hospitalId,

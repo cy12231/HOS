@@ -14,7 +14,7 @@ async function pingRedis(endpoint: string) {
     maxRetriesPerRequest: 0,
     retryStrategy: () => null,
   })
-  client.on('error', () => { })
+  client.on('error', () => {})
   try {
     return (await client.ping()) === 'PONG'
   } finally {
@@ -72,7 +72,7 @@ export class HealthController {
   constructor(
     @Inject(HealthService) private readonly health: HealthService,
     @Inject(Access) private readonly access: Access,
-  ) { }
+  ) {}
   private last?: HealthReport['services']
   private readonly changes: { key: string; ready: boolean; time: string }[] = []
   @Get('live') live() {
@@ -103,10 +103,10 @@ export class HealthController {
       const pool = demo
         ? null
         : (
-          await c.tx.$queryRawUnsafe<{ connections: number }[]>(
-            'SELECT count(*)::int AS connections FROM pg_stat_activity WHERE datname=current_database() AND usename=current_user',
-          )
-        )[0]?.connections
+            await c.tx.$queryRawUnsafe<{ connections: number }[]>(
+              'SELECT count(*)::int AS connections FROM pg_stat_activity WHERE datname=current_database() AND usename=current_user',
+            )
+          )[0]?.connections
       return { ...report, metrics: { ...measurements(), pending, pool }, changes: this.changes }
     })
   }

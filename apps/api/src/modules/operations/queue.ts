@@ -1,3 +1,4 @@
+import { maskedName } from './privacy'
 import { serial } from './identifiers'
 import { check, changed, fields, found, str, ver, type Context } from './access'
 import { localDay } from './database'
@@ -43,7 +44,7 @@ export async function queue(c: Context, b: Body) {
   return list.map((r) => ({
     id: r.id,
     number: r.number,
-    name: r.patient.name.slice(0, 1) + '**',
+    name: maskedName(r.patient.name),
     doctor: r.encounter?.doctor.user.name ?? r.slot.member.user.name,
     time: r.slot.start + '–' + r.slot.end,
     room: r.slot.room,

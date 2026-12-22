@@ -24,7 +24,7 @@ import {
 } from './portal'
 type Window = { id: string; name: string }
 type Result = {
-  patient?: Person
+  patient?: Person & { birthYear: string | null }
   doctors?: ClinicDoctor[]
   slots?: Slot[]
   registrations?: Reg[]
@@ -416,6 +416,8 @@ function Desk({ w }: { w: Window }) {
               onSubmit={(e) => {
                 e.preventDefault()
                 const b = new FormData(e.currentTarget)
+                // 证件只用于本次核验，查到档案后始终用患者号继续办理。
+                if (b.get('documentType')) e.currentTarget.reset()
                 void read(String(b.get('value')).trim(), String(b.get('documentType') ?? ''))
               }}
             >
@@ -428,6 +430,9 @@ function Desk({ w }: { w: Window }) {
               )}
               <input
                 name="value"
+                onChange={() => {
+                  if (p) put(undefined)
+                }}
                 required
                 key={query}
                 defaultValue={query}
@@ -481,7 +486,13 @@ function Desk({ w }: { w: Window }) {
               <div className="portal-grid">
                 <label>
                   姓名
-                  <input name="name" required maxLength={80} />
+                  <input
+                    name="name"
+                    required
+                    pattern=".*\S.*"
+                    title="请填写患者姓名"
+                    maxLength={80}
+                  />
                 </label>
                 <label>
                   性别
@@ -494,7 +505,13 @@ function Desk({ w }: { w: Window }) {
                 </label>
                 <label>
                   出生日期
-                  <input type="date" required name="birthDate" />
+                  <input
+                    type="date"
+                    required
+                    name="birthDate"
+                    min="1800-01-01"
+                    max={data.businessDay}
+                  />
                 </label>
                 <label>
                   联系电话（选填）
@@ -570,7 +587,8 @@ function Desk({ w }: { w: Window }) {
             </h2>
             <p>
               {p.sex} · {p.age === null ? '年龄未填' : p.age ? p.age + ' 岁' : '未满一岁'} ·{' '}
-              {p.birthDate || '未登记出生日期'} {p.document} {p.phone}
+              出生年份 {p.birthYear || '未登记'} · 证件 {p.document || '未登记'} · 联系电话{' '}
+              {p.phone || '未登记'}
             </p>
             {page === '患者管理' && (
               <div className="filters">
@@ -612,7 +630,9 @@ function Desk({ w }: { w: Window }) {
                 )}
               </>
             )}
-            {mode === 'orders' && <Orders key={p.number} list={r?.bills ?? []} act={act} staff />}
+            {mode === 'orders' && (
+              <Orders key={p.number} list={r?.bills ?? []} act={act} refresh={() => read()} staff />
+            )}
             {mode === 'eligible' && (
               <>
                 <p className="summary">
@@ -658,7 +678,11 @@ function Desk({ w }: { w: Window }) {
                       className="secondary"
                       disabled={b.refunds.some((x) => x.status === '待审核')}
                     >
-                      {b.refunds.some((x) => x.status === '待审核') ? '待审核' : '申请模拟退费'}
+                      {b.refunds.some((x) => x.status === '待审核')
+                        ? '待审核'
+                        : b.refunds.some((x) => x.status === '待核验')
+                          ? '核验退号并提交复核'
+                          : '申请模拟退费'}
                     </button>
                   </form>
                 ))}

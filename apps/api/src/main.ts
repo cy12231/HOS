@@ -22,17 +22,17 @@ import { PatientController } from './modules/operations/patient.controller'
 // 应用模块
 @Module({
   controllers: [
-    HealthController,// 系统运行状态检查控制器
-    OperationsController,// 操作控制器，负责处理操作相关接口
-    ClinicalController,// 临床控制器，负责处理临床相关操作
-    AttachmentController,// 附件控制器，负责处理文件上传和下载
-    OutpatientController,// 外科控制器，负责处理门诊相关操作
-    PatientController,// 患者控制器，负责处理患者相关操作
-    CashierController,// 收银控制器，负责处理收银相关操作
+    HealthController, // 系统运行状态检查控制器
+    OperationsController, // 操作控制器，负责处理操作相关接口
+    ClinicalController, // 临床控制器，负责处理临床相关操作
+    AttachmentController, // 附件控制器，负责处理文件上传和下载
+    OutpatientController, // 外科控制器，负责处理门诊相关操作
+    PatientController, // 患者控制器，负责处理患者相关操作
+    CashierController, // 收银控制器，负责处理收银相关操作
   ],
   providers: [HealthService, Database, Access, Expiry, SharedState],
 })
-class AppModule { }
+class AppModule {}
 
 // 创建应用实例
 export async function createApp() {

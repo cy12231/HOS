@@ -409,23 +409,36 @@ export function Booking({
     </>
   )
 }
+export const upcomingTab = '待就诊（含候诊）'
+export const isUpcoming = (r: Reg) => r.status === '待就诊' || r.status === '候诊中'
+
 export function Registrations({
+  initialTab,
   list,
   act,
   pay,
 }: {
+  initialTab?: string
   list: Reg[]
   act: Act
   pay?: (number: string) => void
 }) {
-  const [tab, setTab] = useState('全部挂号')
+  const [tab, setTab] = useState(initialTab || '全部挂号')
   const rows = list
-    .filter((r) => tab === '全部挂号' || r.status === tab)
+    .filter((r) => tab === '全部挂号' || (tab === upcomingTab ? isUpcoming(r) : r.status === tab))
     .sort((a, b) => Number(b.status === '待缴费') - Number(a.status === '待缴费'))
   return (
     <>
       <Tabs
-        names={['全部挂号', '待就诊', '候诊中', '已完成', '已取消']}
+        names={[
+          '全部挂号',
+          '待缴费',
+          pay ? upcomingTab : '待就诊',
+          '候诊中',
+          '接诊中',
+          '已完成',
+          '已取消',
+        ]}
         value={tab}
         onChange={setTab}
       />
@@ -527,18 +540,23 @@ export function Details({ lines }: { lines: Line[] }) {
   )
 }
 export function Orders({
+  refresh,
   list,
   act,
   staff = false,
   focus,
 }: {
   list: Bill[]
+  refresh: () => Promise<void>
   act: Act
   staff?: boolean
   focus?: string
 }) {
   const [id, select] = useState(''),
     [channel, choose] = useState(staff ? '现金' : '微信')
+  const [paying, setPaying] = useState(false)
+  // 保留本次付款使用的账单快照，刷新成功取得新账单后才能再次提交。
+  const [submitted, setSubmitted] = useState<Bill>()
   const bill = list.find((b) => b.id === id) || list.find((b) => b.number === focus) || list[0]
   if (!bill) return <p className="summary">暂无待缴费用</p>
   return (
@@ -562,7 +580,16 @@ export function Orders({
         <Details lines={bill.lines} />
         <h2>应收合计 {money(bill.amount)}</h2>
         <p className="summary">模拟支付，仅供测试，不发生真实扣款。</p>
-        {staff && !bill.claimed ? (
+        {paying ? (
+          <p role="status">正在核对付款结果…</p>
+        ) : submitted && list.includes(submitted) ? (
+          <div className="filters">
+            <p role="status">请先核对原订单，避免重复付款。</p>
+            <button className="secondary" onClick={() => void refresh()}>
+              刷新待缴订单
+            </button>
+          </div>
+        ) : staff && !bill.claimed ? (
           <button
             className="primary"
             onClick={() => void act('claim', { id: bill.id }, '已认领，15 分钟内有效')}
@@ -592,12 +619,15 @@ export function Orders({
                       (staff ? '收款' : '缴费') +
                       '？',
                   )
-                )
+                ) {
+                  setSubmitted(bill)
+                  setPaying(true)
                   void act(
                     'pay',
                     { id: bill.id, channel, amount: bill.amount },
                     '模拟支付成功，已生成票据',
-                  )
+                  ).finally(() => setPaying(false))
+                }
               }}
             >
               {staff ? '确认模拟收款' : '确认模拟缴费'}
