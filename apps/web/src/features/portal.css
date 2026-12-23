@@ -204,7 +204,8 @@ button.portal-item:hover {
 
 .patient-channel {
   display: flex;
-  gap: 22px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin-bottom: 18px;
   border-bottom: 1px solid var(--line);
 }

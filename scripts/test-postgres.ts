@@ -23,6 +23,7 @@ assert.equal(appUrl.host, ownerUrl.host)
 assert.equal(appUrl.username, 'hos_app')
 assert.notEqual(ownerUrl.username, appUrl.username)
 const phase5 = process.env.HOS_PHASE5 === '1' || process.argv.includes('--phase5')
+const stress = process.argv.includes('--stress') || process.env.HOS_BENCH === 'stress'
 if (phase5)
   for (const endpoint of [process.env.REDIS_URL, process.env.MINIO_ENDPOINT])
     assert.ok(
@@ -35,6 +36,7 @@ process.env.HOS_LOCAL_DEMO = '0'
 process.env.HOS_WEB_ORIGIN = 'http://localhost:3000'
 process.env.HOS_PORTAL_KEY = randomBytes(32).toString('hex')
 process.env.HOS_RESEND_API_KEY = ''
+process.env.HOS_QQ_SMTP_CODE = ''
 process.env.HOS_EMAIL_FROM = ''
 const root = resolve('packages/database/prisma')
 function deploy(dir = root) {
@@ -146,10 +148,20 @@ test('PostgreSQL · 空库联调', async (t) => {
         { write: boolean }[]
       >`SELECT has_table_privilege(current_user,'roles','INSERT,UPDATE,DELETE') AS write`
       assert.equal(priv?.write, false)
-      const admin = await session('10001'),
-        head = await session('10023'),
-        doctor = await session('10028'),
-        nurse = await session('10022')
+      const logins = await Promise.allSettled([
+        session('10001'),
+        session('10023'),
+        session('10028'),
+        session('10022'),
+      ] as const)
+      function completed<T>(result: PromiseSettledResult<T>) {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      }
+      const admin = completed(logins[0]),
+        head = completed(logins[1]),
+        doctor = completed(logins[2]),
+        nurse = completed(logins[3])
       assert.equal(await db.membership.count({ where: { user: { login: '10021' } } }), 2)
       const action = '/outpatient/actions/'
       for (const login of ['20001', '20002'])
@@ -391,20 +403,30 @@ test('PostgreSQL · 空库联调', async (t) => {
       const reg = (await portal('state')).registrations.find(
         (r: { status: string }) => r.status === '待就诊',
       )
-      const arrivals = await Promise.all(
-        [1, 2].map(() => portal('checkin', { id: reg.id }, [201, 409])),
-      )
-      assert.deepEqual(arrivals.sort(), [201, 409])
-      assert.equal(await db.encounter.count({ where: { registrationId: reg.id } }), 1)
-      const visit = await db.encounter.findUniqueOrThrow({ where: { registrationId: reg.id } })
-      const number = visit.number
-      await head('/outpatient/assign', 'POST', { number, login: '10022' })
+      const arrival = { id: reg.id, number: reg.number }
+      await nurse(action + 'checkin', 'POST', arrival, 403)
       await head(action + 'qualify', 'POST', {
         login: '10022',
         triage: true,
         examAllowed: true,
         expectedVersion: 1,
       })
+      await nurse(action + 'checkin', 'POST', { ...arrival, number: 'GH00000000' }, 404)
+      // 常规联调覆盖自助报到，压力联调走护士报到。两端均需防止重复生成就诊。
+      const arrivals = await Promise.all(
+        [1, 2].map(() =>
+          stress
+            ? nurse(action + 'checkin', 'POST', arrival, [201, 409])
+            : portal('checkin', { id: reg.id }, [201, 409]),
+        ),
+      )
+      assert.deepEqual(arrivals.sort(), [201, 409])
+      if (stress) await portal('checkin', { id: reg.id }, 409)
+      else await nurse(action + 'checkin', 'POST', arrival, 409)
+      assert.equal(await db.encounter.count({ where: { registrationId: reg.id } }), 1)
+      const visit = await db.encounter.findUniqueOrThrow({ where: { registrationId: reg.id } })
+      const number = visit.number
+      await head('/outpatient/assign', 'POST', { number, login: '10022' })
       await doctor(action + 'encounter', 'POST', { number, action: '叫号' })
       const base = '/encounters/' + number + '/'
       await doctor(base + 'start', 'POST', {})
@@ -781,7 +803,7 @@ test('PostgreSQL · 空库联调', async (t) => {
       const printed = await post('tickets', { keyword: original.ticket })
       assert.equal(printed.payments[0].prints.length, 2)
       assert.equal((await post('history', {})).payments.length, allPayments.length)
-      if (phase5 || process.env.HOS_BENCH) {
+      if (!stress && (phase5 || process.env.HOS_BENCH)) {
         const optimized = phase5 || process.env.HOS_BENCH === 'after'
         for (const [name, fn] of [
           ['工作区', () => admin('/me')],
@@ -813,8 +835,9 @@ test('PostgreSQL · 空库联调', async (t) => {
           )
         }
       }
-      if (process.env.HOS_BENCH === 'concurrent') {
-        // 仅在本脚本创建的本地临时库中，五路读取各 20 次。
+      if (process.env.HOS_BENCH === 'concurrent' || stress) {
+        // 仅对新建临时库进行混合读取，不触碰部署库。
+        const copies = stress ? 4 : 1
         const durations: number[] = []
         const start = performance.now()
         const batches = await Promise.allSettled(
@@ -824,22 +847,28 @@ test('PostgreSQL · 空库联调', async (t) => {
             () => portal('state?section=booking'),
             () => post('history', { page: '1', pageSize: '6' }),
             () => admin('/audits?page=1&pageSize=6'),
-          ].map(async (read) => {
-            for (let i = 0; i < 20; i++) {
-              const begin = performance.now()
-              await read()
-              durations.push(performance.now() - begin)
-            }
-          }),
+          ].flatMap((read) =>
+            Array.from({ length: copies }, async () => {
+              for (let i = 0; i < 20; i++) {
+                const begin = performance.now()
+                await read()
+                durations.push(performance.now() - begin)
+              }
+            }),
+          ),
         )
         for (const batch of batches) if (batch.status === 'rejected') throw batch.reason
         durations.sort((a, b) => a - b)
-        assert.equal(durations.length, 100)
+        assert.equal(durations.length, 100 * copies)
         console.log(
-          '并发基准 5 路 100 请求 P95（毫秒）',
-          durations[94]!.toFixed(1),
+          '并发基准',
+          5 * copies,
+          '路',
+          durations.length,
+          '请求 P95（毫秒）',
+          durations[95 * copies - 1]!.toFixed(1),
           '每秒请求数',
-          (100000 / (performance.now() - start)).toFixed(1),
+          ((durations.length * 1000) / (performance.now() - start)).toFixed(1),
         )
       }
       const previous = await admin('/outpatient/config')

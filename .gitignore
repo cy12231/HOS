@@ -11,3 +11,5 @@ coverage/
 .pnpm-store/
 
 .hos-portal.key
+
+/infra/deploy/private/

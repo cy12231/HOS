@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { Duplex } from 'node:stream'
+import tls from 'node:tls'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { testHospital } from './test-hospital'
@@ -504,6 +506,17 @@ test('患者注册、邮箱登录、密码重置与换绑', async (t) => {
       (await db.portalAccount.findUniqueOrThrow({ where: { patientId: p.id } })).emailHash,
       emailIdentity(next).hash,
     )
+    await call('logout', {})
+    await call('auth/code', { phone: '13900004567', purpose: 'login' }, 400)
+    const loginCode = await issue(next, 'login')
+    await call('auth/reset', { email: next, code: loginCode, password, confirm: password }, 400)
+    await call('auth/login', { email: next, code: '000000' }, 400)
+    await call('auth/login', { email: next, password, code: loginCode }, 400)
+    await call('auth/login', { email: next.toUpperCase(), code: loginCode })
+    assert.equal((await call('state')).patient.number, number)
+    await call('logout', {})
+    await call('auth/login', { email: next, code: loginCode }, 400)
+    await call('state', undefined, 401)
   } finally {
     clock.mock.restore()
   }
@@ -591,4 +604,83 @@ test('AC-41 日结差异、过期预览、重复确认和跨日退费按分核�
       (p: { day: string; amount: number }) => p.day === localDay() && p.amount === 100,
     ),
   )
+})
+
+test('QQ 邮箱使用加密 SMTP，按用途发送，拒绝时不泄露服务器应答', async (t) => {
+  const { sendEmailCode, emailIdentity } =
+    await import('../apps/api/src/modules/operations/patient-email')
+  const key = 'abcdefghijklmnop'
+  const sender = 'test@qq.com'
+  const to = emailIdentity('recipient@example.org')
+  const config = { HOS_EMAIL_FROM: sender, HOS_RESEND_API_KEY: '', HOS_QQ_SMTP_CODE: key }
+  for (const [name, value] of Object.entries(config)) {
+    const original = process.env[name]
+    process.env[name] = value
+    t.after(() => {
+      if (original === undefined) delete process.env[name]
+      else process.env[name] = original
+    })
+  }
+  let reject = false
+  let commands: string[] = []
+  let connections = 0
+  t.mock.method(tls, 'connect', (opts: tls.ConnectionOptions) => {
+    connections++
+    assert.equal(opts.host, 'smtp.qq.com')
+    assert.equal(opts.port, 465)
+    assert.equal(opts.servername, opts.host)
+    assert.equal(opts.rejectUnauthorized, true)
+    commands = []
+    const replies = [
+      '250-host\r\n250 AUTH LOGIN',
+      '334 user',
+      '334 password',
+      reject ? '535 ' + key : '235 ok',
+      '250 ok',
+      '250 ok',
+      '354 start',
+      '250 queued',
+      '221 bye',
+    ]
+    const socket = new Duplex({
+      read() {},
+      write(data, _encoding, done) {
+        commands.push(data.toString().replace(/\r\n$/, ''))
+        const reply = replies.shift()
+        this.push(reply + '\r\n')
+        done()
+      },
+    })
+    socket.push('220 welcome\r')
+    setImmediate(() => socket.push('\n'))
+    return socket
+  })
+  for (const purpose of ['login', 'register', 'reset', 'email'] as const) {
+    const result = await sendEmailCode(to, purpose, '123456')
+    assert.ok(!result.includes('123456') && !result.includes(to.email))
+    assert.deepEqual(commands.slice(0, 7), [
+      'EHLO localhost',
+      'AUTH LOGIN',
+      Buffer.from(sender).toString('base64'),
+      Buffer.from(key).toString('base64'),
+      'MAIL FROM:<' + sender + '>',
+      'RCPT TO:<' + to.email + '>',
+      'DATA',
+    ])
+    const body = Buffer.from(
+      commands[7]!.split('\r\n\r\n')[1]!.split('\r\n.')[0]!,
+      'base64',
+    ).toString()
+    assert.ok(body.includes('123456') && body.includes('5 分钟'))
+    assert.equal(commands[8], 'QUIT')
+  }
+  reject = true
+  await assert.rejects(
+    sendEmailCode(to, 'login', '123456'),
+    (err: Error) => err.message.includes('邮件发送失败') && !err.message.includes(key),
+  )
+  assert.equal(commands.length, 4)
+  process.env.HOS_RESEND_API_KEY = 'mock'
+  await assert.rejects(sendEmailCode(to, 'login', '123456'), /尚未正确配置/)
+  assert.equal(connections, 5)
 })

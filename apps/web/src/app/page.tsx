@@ -124,7 +124,8 @@ function Login({
 }) {
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
-  const upgrade = needsPasswordUpgrade(password)
+  const [upgrade, setUpgrade] = useState(false)
+  const verifyLegacy = needsPasswordUpgrade(password) && !upgrade
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [demo, setDemo] = useState<boolean | null>(null)
@@ -142,20 +143,40 @@ function Login({
           if (busy) return
           const form = new FormData(e.currentTarget)
           const newPassword = upgrade ? form.get('newPassword') : undefined
-          if (!validPassword(upgrade ? newPassword : password)) return setError(passwordError)
+          if (!verifyLegacy && !validPassword(upgrade ? newPassword : password))
+            return setError(passwordError)
           if (upgrade && newPassword !== form.get('confirmPassword'))
             return setError('两次输入的新密码不一致')
           setBusy(true)
           setError('')
           try {
-            await request('/auth/login', undefined, 'POST', {
-              login: login.trim(),
-              password,
-              newPassword,
-            })
+            const result = await request<{ requiresPasswordUpgrade?: boolean }>(
+              '/auth/login',
+              undefined,
+              'POST',
+              {
+                login: login.trim(),
+                password,
+                newPassword,
+                verifyLegacy: verifyLegacy || undefined,
+              },
+            )
+            if (verifyLegacy) {
+              if (result.requiresPasswordUpgrade !== true)
+                return setError('原密码验证未完成，请重新登录。')
+              setUpgrade(true)
+              return
+            }
+            setUpgrade(false)
             setPassword('')
             await onLogin()
           } catch (e) {
+            if (e instanceof ApiError && e.status === 401 && (verifyLegacy || upgrade)) {
+              setUpgrade(false)
+              return setError(
+                '工号、密码或科室任职无效，密码未更改。请核对当前环境的密码，已修改过密码请直接使用新密码登录。',
+              )
+            }
             setError(e instanceof ApiError ? e.message : '登录失败，请检查服务连接')
           } finally {
             setBusy(false)
@@ -173,7 +194,12 @@ function Login({
           <input
             required
             value={login}
-            onChange={(e) => setLogin(e.target.value)}
+            disabled={busy}
+            onChange={(e) => {
+              setLogin(e.target.value)
+              setUpgrade(false)
+              setError('')
+            }}
             autoComplete="username"
             placeholder="请输入工号"
           />
@@ -184,16 +210,25 @@ function Login({
             required
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            disabled={busy}
+            onChange={(e) => {
+              setPassword(e.target.value)
+              setUpgrade(false)
+              setError('')
+            }}
             autoComplete="current-password"
             placeholder={'请输入 ' + passwordRange + '密码'}
           />
         </label>
+        {verifyLegacy && (
+          <p className="summary">
+            输入超过 18
+            位。仅旧版账号需要验证长密码。请确认使用的是当前系统的登录密码，复制时只取等号后的值。
+          </p>
+        )}
         {upgrade && (
           <>
-            <p className="summary">
-              原密码超过 18 位。请设置新密码，验证原密码成功后会更新密码并登录。
-            </p>
+            <p className="summary">原密码已验证。请设置 6 至 18 位新密码，更新后将自动登录。</p>
             <label>
               新密码
               <input
@@ -236,7 +271,15 @@ function Login({
           </button>
         )}
         <button disabled={busy} className="primary">
-          {busy ? '登录中…' : upgrade ? '更新密码并登录' : '登录'}
+          {busy
+            ? verifyLegacy
+              ? '验证中…'
+              : '登录中…'
+            : upgrade
+              ? '更新密码并登录'
+              : verifyLegacy
+                ? '验证原密码'
+                : '登录'}
         </button>
         {demo === false && process.env.NODE_ENV === 'development' && (
           <div className="hint">
@@ -263,6 +306,7 @@ function Login({
                   onClick={() => {
                     setLogin(id)
                     setPassword('123456')
+                    setUpgrade(false)
                     setError('')
                   }}
                 >

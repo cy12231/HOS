@@ -23,12 +23,14 @@ export function openDatabase(): PrismaClient {
   const dir = resolve(__dirname, '../../../../../node_modules/.hos-demo')
   const { PrismaClient: LocalClient } = createRequire(__filename)(resolve(dir, 'client'))
   return new LocalClient({
+    // SQLite 同时只能有一个写事务。让并发登录和审计在连接池排队，避免互相锁住。
     datasourceUrl:
       'file:' +
       resolve(
         dir,
         process.env.NODE_ENV === 'test' ? 'test-' + process.pid + '.db' : 'local.db',
-      ).replaceAll('\\', '/'),
+      ).replaceAll('\\', '/') +
+      '?connection_limit=1',
   })
 }
 @Injectable()

@@ -18,8 +18,8 @@ export function storage() {
     endPoint: url.hostname,
     port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
     useSSL: url.protocol === 'https:',
-    accessKey: e.MINIO_ROOT_USER!,
-    secretKey: e.MINIO_ROOT_PASSWORD!,
+    accessKey: e.MINIO_ACCESS_KEY ?? e.MINIO_ROOT_USER!,
+    secretKey: e.MINIO_SECRET_KEY ?? e.MINIO_ROOT_PASSWORD!,
   })
   return { client, bucket }
 }

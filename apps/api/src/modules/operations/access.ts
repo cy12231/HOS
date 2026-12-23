@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { Prisma, type RoleCode } from '@prisma/client'
 import type { Request, Response } from 'express'
 import { randomBytes, createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Database, demo, hashPassword, matches, midnight } from './database'
 import {
   needsPasswordUpgrade,
@@ -193,11 +194,13 @@ export class Access {
   ) {}
   async login(req: Request, res: Response) {
     origin(req)
-    fields(req.body, 'login', 'password', 'newPassword')
+    fields(req.body, 'login', 'password', 'newPassword', 'verifyLegacy')
     const login = str(req.body.login, 10)
     check(/^\d{4,10}$/.test(login))
-    const { password, newPassword } = req.body
-    if (needsPasswordUpgrade(password)) {
+    const { password, newPassword, verifyLegacy } = req.body
+    if (verifyLegacy !== undefined) {
+      check(verifyLegacy === true && needsPasswordUpgrade(password) && newPassword === undefined)
+    } else if (needsPasswordUpgrade(password)) {
       check(validPassword(newPassword), 400, '旧密码超过 18 位，请同时设置新密码。' + passwordError)
     } else {
       check(validPassword(password), 400, passwordError)
@@ -231,13 +234,15 @@ export class Access {
       await db.audit.create({ data: { ...event, result: '身份或任职无效' } })
       throw new Problem('工号、密码或科室任职无效', 401)
     }
+    // 旧密码预检不签发会话，也不改变密码。正式提交时仍须重新核验原密码和任职。
+    if (verifyLegacy) return { requiresPasswordUpgrade: true }
     await this.shared.clear('staff:' + login)
     const hospital = found(await db.hospital.findFirst())
     const token = randomBytes(32).toString('hex')
     const upgradedHash = newPassword === undefined ? undefined : await hashPassword(newPassword)
     // 密码校验期间账号可能已被重置，创建会话前在事务中复核版本。
-    await db
-      .$transaction(
+    const issueSession = () =>
+      db.$transaction(
         async (tx) => {
           const current = await tx.user.findUnique({
             where: { id: user.id, version: user.version, active: true },
@@ -271,10 +276,18 @@ export class Access {
         },
         { isolationLevel: 'Serializable' },
       )
-      .catch((error) => {
-        if (error?.code === 'P2034') throw new Problem('登录状态已变更，请重试', 409)
-        throw error
-      })
+    // 多个职工同时清理过期会话时，PostgreSQL 可能回滚可串行化事务。
+    // 只重试已回滚的事务，每次都复核账号版本，限流、密码验证和写 Cookie 仅执行一次。
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await issueSession()
+        break
+      } catch (error) {
+        if ((error as { code?: string })?.code !== 'P2034') throw error
+        if (attempt >= 4) throw new Problem('登录状态已变更，请重试', 409)
+        await delay(10 * 2 ** attempt + Math.random() * 20)
+      }
+    }
     res.cookie('hos_session', token, {
       httpOnly: true,
       sameSite: 'lax',

@@ -1,0 +1,193 @@
+name: hos-release
+services:
+  postgres:
+    restart: unless-stopped
+    networks: [data]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: hos
+      POSTGRES_USER: hos_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请先运行 npm run deploy:init}
+      HOS_DB_PASSWORD: ${HOS_DB_PASSWORD:?缺少应用密码}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/10-hos.sh:ro
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'hos_owner', '-d', 'hos']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    restart: unless-stopped
+    networks: [data]
+    image: ${HOS_REDIS_IMAGE:-public.ecr.aws/docker/library/redis:7-alpine}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?缺少缓存密码}
+    command:
+      ['/bin/sh', '-ec', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    restart: unless-stopped
+    networks: [data]
+    # 本地开发用 MinIO RELEASE.2025-09-07T16-13-09Z，按原 linux/amd64 摘要固定。
+    image: ${HOS_MINIO_REPOSITORY:-ghcr.io/projekt-manager-org/minio}@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?缺少存储账号}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?缺少存储密码}
+    volumes:
+      - objects:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  bucket-init:
+    profiles: [maintenance]
+    networks: [data]
+    # mc RELEASE.2025-08-13T08-35-41Z
+    image: ${HOS_MC_REPOSITORY:-ghcr.io/projekt-manager-org/mc}@sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: hos-reports
+      STORAGE_PASSWORD: ${STORAGE_PASSWORD:?缺少存储应用密码}
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        mc alias set hos http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "hos/$$MINIO_BUCKET"
+        mc anonymous set none "hos/$$MINIO_BUCKET"
+        mc admin policy create hos hos-reports /policy.json
+        if ! mc admin user info hos hosfiles >/dev/null 2>&1; then
+          mc admin user add hos hosfiles "$$STORAGE_PASSWORD"
+        fi
+        if ! mc admin user info hos hosfiles | grep -q 'PolicyName: hos-reports'; then
+          mc admin policy attach hos hos-reports --user hosfiles
+        fi
+    volumes:
+      - ./infra/deploy/storage.json:/policy.json:ro
+
+  migrate:
+    profiles: [maintenance]
+    image: hos-migrate:${HOS_RELEASE:?缺少版本号}
+    build: { context: ., target: migrate }
+    networks: [data]
+    environment:
+      DATABASE_URL: postgresql://hos_owner:${POSTGRES_PASSWORD}@postgres:5432/hos
+
+  bootstrap:
+    profiles: [maintenance]
+    image: hos-api:${HOS_RELEASE}
+    networks: [data]
+    environment:
+      DATABASE_URL: &db postgresql://hos_app:${HOS_DB_PASSWORD}@postgres:5432/hos
+      HOS_INITIAL_PASSWORD: ${HOS_INITIAL_PASSWORD:-}
+    command:
+      ['/bin/sh', '-ec', 'node infra/deploy/bootstrap.mjs && node packages/database/verify.mjs']
+
+  api:
+    image: hos-api:${HOS_RELEASE}
+    build: { context: ., target: api }
+    init: true
+    restart: unless-stopped
+    networks: [edge, data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    environment:
+      API_HOST: 0.0.0.0
+      DATABASE_URL: *db
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: hosfiles
+      MINIO_SECRET_KEY: ${STORAGE_PASSWORD}
+      MINIO_BUCKET: hos-reports
+      HOS_PORTAL_KEY: ${HOS_PORTAL_KEY:?缺少患者服务密钥}
+      HOS_WEB_ORIGIN: ${HOS_WEB_ORIGIN:?缺少访问地址}
+      HOS_RESEND_API_KEY: ${HOS_RESEND_API_KEY:-}
+      HOS_QQ_SMTP_CODE: ${HOS_QQ_SMTP_CODE:-}
+      HOS_EMAIL_FROM: ${HOS_EMAIL_FROM:-}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3100/api/v1/health/ready').then(async r=>{if(!r.ok||!(await r.json()).data.ready)process.exit(1)})",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  web:
+    image: hos-web:${HOS_RELEASE}
+    build: { context: ., target: web }
+    init: true
+    restart: unless-stopped
+    networks: [edge]
+    healthcheck:
+      test:
+        ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then(r=>{if(!r.ok)process.exit(1)})"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  gateway:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    networks: [edge]
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+    ports: ['127.0.0.1:${HOS_HTTPS_PORT:-9443}:443']
+    volumes:
+      - ./infra/deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/deploy/private/tls:/etc/nginx/tls:ro
+    healthcheck:
+      test: ['CMD', 'nginx', '-t']
+      interval: 10s
+      retries: 6
+
+  snapshot:
+    profiles: [maintenance]
+    image: postgres:17-alpine
+    network_mode: none
+    entrypoint: ['/bin/sh', '-ec']
+    volumes:
+      - pgdata:/pg:ro
+      - objects:/objects:ro
+      - ./infra/deploy/private/backups:/backup
+
+  recover:
+    profiles: [maintenance]
+    image: postgres:17-alpine
+    network_mode: none
+    entrypoint: ['/bin/sh', '-ec']
+    volumes:
+      - pgdata:/pg
+      - objects:/objects
+      - ./infra/deploy/private/backups:/backup:ro
+
+networks:
+  data:
+    internal: true
+  edge:
+
+volumes:
+  pgdata:
+  redisdata:
+  objects:

@@ -132,7 +132,7 @@ function Code({
 }: {
   previous?: boolean
   email?: boolean
-  purpose?: 'register' | 'reset' | 'email'
+  purpose?: 'register' | 'reset' | 'email' | 'login'
 }) {
   const [text, set] = useState('')
   const [pending, wait] = useState(false)
@@ -204,6 +204,7 @@ const password = (
 function Login({ reload, message }: { reload: () => Promise<void>; message: string }) {
   const [mode, set] = useState('登录'),
     [email, setEmail] = useState(false),
+    [codeLogin, setCodeLogin] = useState(false),
     [linkExisting, setLinkExisting] = useState(false),
     [busy, loading] = useState(false),
     [error, fail] = useState(''),
@@ -285,16 +286,31 @@ function Login({ reload, message }: { reload: () => Promise<void>; message: stri
               key={String(isEmail)}
               type="button"
               disabled={busy}
-              aria-pressed={email === isEmail}
+              aria-pressed={!codeLogin && email === isEmail}
               onClick={() => {
+                setCodeLogin(false)
                 setEmail(isEmail)
                 fail('')
               }}
             >
-              {isEmail ? '邮箱' : '手机号'}
+              {isEmail ? (mode === '登录' ? '邮箱密码' : '邮箱') : '手机号'}
               {mode === '忘记密码' ? '找回' : mode}
             </button>
           ))}
+          {mode === '登录' && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={codeLogin}
+              onClick={() => {
+                setEmail(true)
+                setCodeLogin(true)
+                fail('')
+              }}
+            >
+              邮箱验证码登录
+            </button>
+          )}
         </div>
         <label key={email ? 'email' : 'phone'}>
           {email ? '邮箱地址' : '手机号'}
@@ -307,7 +323,9 @@ function Login({ reload, message }: { reload: () => Promise<void>; message: stri
             placeholder={email ? '请输入本人邮箱地址' : '请输入本人手机号'}
           />
         </label>
-        {mode === '登录' ? (
+        {codeLogin ? (
+          <Code email purpose="login" />
+        ) : mode === '登录' ? (
           <label>
             密码
             <input
@@ -350,6 +368,7 @@ function Login({ reload, message }: { reload: () => Promise<void>; message: stri
                 className="link"
                 onClick={() => {
                   setLinkExisting(false)
+                  setCodeLogin(false)
                   set(m)
                   fail('')
                 }}

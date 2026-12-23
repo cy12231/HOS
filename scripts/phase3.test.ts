@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { testHospital } from './test-hospital'
 
 test('第三阶段 · 双科室接口验收', async (t) => {
-  const { session, db, localDay, hashPassword } = await testHospital(t)
+  const { session, db, localDay, hashPassword, url } = await testHospital(t)
   const a = await session('10023'),
     b = await session('10032'),
     doctor = await session('10021'),
@@ -343,6 +343,20 @@ test('第三阶段 · 双科室接口验收', async (t) => {
     const password = 'a'.repeat(48)
     await db.user.update({ where: { login }, data: { passwordHash: await hashPassword(password) } })
     const newPassword = '123abc'
+    const verify = (value: string) =>
+      fetch(url + '/auth/login', {
+        method: 'POST',
+        headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ login, password: value, verifyLegacy: true }),
+      })
+    const count = await db.session.count()
+    assert.equal((await verify('z'.repeat(48))).status, 401)
+    await old('/auth/login', 'POST', { login, password, newPassword, verifyLegacy: true }, 400)
+    const verified = await verify(password)
+    assert.equal(verified.status, 201)
+    assert.equal(verified.headers.get('set-cookie'), null)
+    assert.deepEqual((await verified.json()).data, { requiresPasswordUpgrade: true })
+    assert.equal(await db.session.count(), count)
     await old('/auth/login', 'POST', { login, password }, 400)
     await old('/auth/login', 'POST', { login, password, newPassword: 'abcde' }, 400)
     await old('/auth/login', 'POST', { login, password, newPassword: 'b'.repeat(19) }, 400)
@@ -355,6 +369,8 @@ test('第三阶段 · 双科室接口验收', async (t) => {
     assert.equal(me.user.version, 2)
     await old('/me', 'GET', undefined, 401)
     await old('/auth/login', 'POST', { login, password, newPassword }, 401)
+    assert.equal((await verify(password)).status, 401)
+    assert.equal((await verify(newPassword)).status, 400)
     const renewed = await session(login, newPassword)
     assert.equal((await renewed('/me')).user.id, login)
   })

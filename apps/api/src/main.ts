@@ -51,6 +51,7 @@ export async function createApp() {
   app.useGlobalInterceptors(new ResponseInterceptor())
   app.useGlobalFilters(new HttpErrorFilter())
 
+  if (process.env.NODE_ENV === 'production') return app
   const config = new DocumentBuilder()
     .setTitle('智慧医院接口文档')
     .setDescription(
@@ -66,4 +67,6 @@ export async function createApp() {
 }
 
 if (require.main === module)
-  void createApp().then((app) => app.listen(Number(process.env.API_PORT ?? 3100), '127.0.0.1'))
+  void createApp().then((app) =>
+    app.listen(Number(process.env.API_PORT ?? 3100), process.env.API_HOST ?? '127.0.0.1'),
+  )

@@ -28,7 +28,16 @@ npm run dev
 3. 如需查看已有院内档案，请在注册前选择「关联已有档案」，同时提供患者号和经窗口核验后签发的 10 分钟有效凭证。直接注册不会合并旧档案。已有账号请登录或找回密码。
 4. 「个人设置 → 换绑邮箱」需要原密码及新旧邮箱的验证码。更换后使用新邮箱重新登录，院内患者档案的联系电话保持不变。
 
-本地开发默认通过运行后端的终端显示模拟邮件验证码，不会向邮箱投递。需要真实邮件时，在根目录 `.env` 中设置 `HOS_RESEND_API_KEY` 和 `HOS_EMAIL_FROM`（Resend 发件地址），重启后端。生产环境及配置不完整时禁止使用终端模拟。测试使用隔离数据库和模拟邮件服务，可运行 `npm run test:portal`。
+### 患者邮箱与验证码登录
+
+患者端支持邮箱密码登录、邮箱验证码登录、注册、找回密码及换绑邮箱。首次使用请先注册。验证码按邮箱和用途隔离，5 分钟有效，成功使用一次即失效。同一邮箱每分钟最多发送 2 次。换绑时需核验当前密码和原邮箱、新邮箱各自的验证码。
+
+1. 在发件用的 QQ 邮箱网页设置中绑定手机，启用 SMTP 服务，按提示完成验证并生成授权码。患者只需要能正常收信。
+2. 在项目根目录运行 `npm run mail:qq`，按提示输入完整 QQ 邮箱地址及 16 位授权码，授权码输入时不回显。不要使用 QQ 登录密码，不要将授权码写入命令、截图或提交到 Git。配置写入 `infra/deploy/private/release.env`。此命令不主动发送测试邮件。
+3. 容器版执行 `npm run deploy:check`、`npm run deploy:up`，部署通过后打开 `https://localhost:9443/patient`，选择“邮箱验证码登录”，用已注册邮箱收取登录验证码。直连预发布使用同一份发信配置，重启直连服务生效。
+4. 开发版运行 `npm run mail:qq -- --dev` 配置根目录 `.env` 后重启 `npm run dev`。开发环境未配置任何发信参数时使用本地终端模拟，生产环境禁止模拟。
+
+发件地址使用 `HOS_EMAIL_FROM`。QQ 邮箱使用 `HOS_QQ_SMTP_CODE` 和 `smtp.qq.com:465`，需允许后端访问该端口。也可改用 Resend 的发件地址及 `HOS_RESEND_API_KEY`。两种通道只能选择一种，切换前清空旧通道密钥。`npm run test:portal` 使用模拟邮件服务，不发送真实邮件。
 
 ### 连接诊断
 
@@ -132,3 +141,53 @@ npm run dev:demo
 - 「患者 → 检查报告」可查看正文、下载本人有效附件。患者服务按页面读取，旧调用不带 section 时仍返回完整状态。「收费员 → 收费记录／票据管理」先选授权窗口，再填条件并点击「查询」。
 - 「超级管理员 → 操作日志」按请求编号、人员、日期等查日志。响应头 `X-Request-Id` 可用于排查。系统参数修改需携带当前版本，冲突后刷新再试。公开探针 `/api/v1/health/live` 与 `/api/v1/health/ready` 分别表示进程存活与业务就绪，数据库异常时就绪探针返回 503。管理员详情中的耗时和拒绝数取当前进程最近 500 次请求，连接数为应用账号在当前库的连接总数，依赖事件在探测时采集，重启后重置。
 - 先启动本机开发依赖，再在根目录执行 `npm run test:phase5`。脚本创建随机临时 PostgreSQL 库，验证旧库升级、空库初始化、跨实例验证码、私有附件、审计翻页、参数冲突、流水筛选及性能。测试故意将测试进程的 MinIO 地址临时指向不可用端口，出现一次 503 属预期。测试完成后清理临时库和测试对象，Redis 临时键自动过期。无需清空开发库。
+
+## 第六阶段 · 本机预发布
+
+### 使用本机已有依赖运行预发布
+
+当本机开发栈的 PostgreSQL、Redis 和 MinIO 已经可用，且暂时无法控制 Docker 引擎，可在项目根目录选择此方式。它使用生产构建和 Node.js HTTPS，仅监听回环地址。请使用 Node.js 22.20.0 或更高版本。
+
+```powershell
+npm run build
+npm run deploy:local
+```
+
+- 保持运行终端打开，另开终端执行 `npm run deploy:local:verify`。默认访问 `https://localhost:8443/`。请核对自签名证书，验证脚本通过本地证书校验 TLS。此模式不安装系统服务，也不自动随电脑启动。已有生产构建可直接运行 `npm run deploy:local`。
+- 本机预发布读取开发环境的基础服务连接，沿用其数据库和存储访问凭据，使用独立的数据库、私有存储桶及 Redis 键前缀。不能停止所依赖的开发容器。仅限本机模拟使用。首次自动生成 `infra/deploy/private/local.env`，管理员工号 `10001`，初始密码取其中的 `HOS_INITIAL_PASSWORD`。登录后请修改密码并清空该项。保留文件里的 `LOCAL_ID` 和 `HOS_PORTAL_KEY`，勿提交或分享。
+- 在另一终端执行 `npm run deploy:local:stop`，待原服务退出后再启动。应用构建副本保存在 `infra/deploy/private/versions`，运行依赖使用项目的 node_modules。已有两次成功部署且数据结构及依赖兼容时，可在停机后运行 `npm run deploy:local:rollback` 切换到上一次部署的构建，不回退数据。
+- 本机版使用 `HOS_LOCAL_HTTPS_PORT`（默认 8443），容器版使用 `HOS_HTTPS_PORT`（默认 9443）。旧配置缺少本机端口时沿用原端口。两个版本共用证书，数据库、存储桶、登录凭据各自独立。同一浏览器的 localhost 会话 Cookie 会跨端口共享，同时登录两版时请分开使用普通窗口和隐私窗口。下文的 Docker 冷备、恢复与回退命令只操作容器版，不能用来备份本机直连版。
+
+### Docker 预发布
+
+以下命令从项目根目录运行。使用 Node.js 22.20.0 或更高版本、Docker Desktop 的 Linux 引擎和 Docker Compose。Windows 用系统证书接口，Linux 需 OpenSSL。首次构建还需访问镜像仓库、Debian 软件源、npm 和 Prisma 引擎下载源。当前 MinIO 镜像按 Linux amd64 固定。
+
+```powershell
+docker version
+npm run deploy:init
+npm run deploy:check
+npm run deploy:up
+npm run deploy:verify
+```
+
+- 如果 `docker version` 只有客户端信息或报管道权限错误，先在启动 Docker Desktop 的同一用户会话下确认能看到服务端版本。无需重置 Docker、清库或删除卷。
+- `deploy:init` 在 `infra/deploy/private` 创建独立的 `release.env`、30 天 localhost 自签名证书与私钥，不写入系统信任库，不覆盖已有凭据。该目录已从 Git 和容器构建上下文排除。请限制目录访问权限。更新证书时成对替换 `tls/fullchain.pem` 和 `tls/privkey.pem`，重新检查并重建网关。浏览器默认不信任自签名证书，验证脚本仅对此连接指定本机证书。
+- `deploy:check` 离线核对证书、配置、网关端口及应用与迁移账号。它不会拉取镜像或启动容器。端口冲突时同时调整 `HOS_HTTPS_PORT` 和 `HOS_WEB_ORIGIN`。此配置只接受本机地址。
+- `deploy:up` 使用独立项目 `hos-release`。逐个构建迁移、API 和 Web 镜像，避免并发导出大镜像。全部构建通过后再启动私有依赖、设置私有桶、以所有者身份迁移、以应用账号初始化并核验数据库和存储，最后启动 API、Web、Nginx 并验证 HTTPS。首次空库仅创建医院、五份职工权限策略及管理员，工号 `10001`。从私有文件读取 `HOS_INITIAL_PASSWORD`，首次登录立即修改并清空该项。重复部署不会重置密码。不要将开发库的密码、用户或演示数据复制到这里。
+- 访问 `https://localhost:9443/` 和 `https://localhost:9443/patient`。只有网关绑定本机端口。生产模式需按“患者邮箱与验证码登录”配置 QQ 邮箱或 Resend。生产短信通道尚未接入。支付、退费和票据仍为模拟业务。请勿录入真实患者信息。
+- `deploy:verify` 检查两个页面、就绪状态、匿名会话限制和接口文档关闭状态。`npm run deploy:stop` 停止本机预发布服务并保留数据。请使用部署脚本按顺序发布，不要直接启动全部维护容器。
+
+### 构建时出现 EOF
+
+如果在 `exporting layers` 或 `unpacking` 时出现 `error reading from server: EOF`，先查看 Docker Desktop 引擎状态。在可使用 Docker 的本机终端确认 `docker version --format '{{.Server.Version}}'` 返回版本号。若正在使用直连版，Docker 非正常退出后原有开发容器可能停止，可用 `docker compose start postgres redis minio` 恢复它们，待就绪再运行 `npm run deploy:local:verify`。容器版重新执行 `npm run deploy:up`，成功后运行 `npm run deploy:verify`。保留旧缓存和卷，无需清库。若反复断开，请记录失败的镜像名和当时的 Docker Desktop 后端日志，核对磁盘、内存与 WSL 服务状态。
+
+### 不依赖 Docker 管道的短时联调
+
+如本机开发环境的 PostgreSQL、Redis 和 MinIO 已可连接，运行 `npm run build`、`npm run deploy:init`、`npm run deploy:rehearse`。演练读取开发连接，要求本机所有者具备创建临时数据库的权限。它在新库执行迁移和两次初始化，使用独立缓存命名空间，只读检查开发存储。Node.js 在随机回环端口提供临时 HTTPS，验证生产构建、管理员登录及安全会话，结束后关闭服务并删除本次临时数据库。该检查不覆盖 Nginx、镜像、冷备或恢复。
+
+### 升级、恢复演练与回退
+
+1. 串行执行维护命令。在维护窗口运行 `npm run deploy:backup`。该命令暂停网关和应用，逐个读取报告附件并核对摘要，记录审计数量和账务汇总，停止 PostgreSQL、MinIO 后打包两个数据卷，再恢复服务。备份覆盖数据库和对象存储，Redis 临时状态不参与恢复。恢复点为停写后的冷备时间，不提供任意时间点恢复。
+2. 妥善保留 `private/backups` 中同名的压缩包和签名清单。压缩包未加密，需保存在受限、加密的介质上。将 `release.env` 中的数据库与存储凭据、患者服务密钥、独立清单签名密钥和证书私钥另外加密托管。保存对应应用镜像、数据库与对象存储镜像版本及 `release.json`，不要提前清理旧镜像。
+3. 运行 `npm run deploy:restore -- snapshot-实际编号`，用命令输出的完整编号替换示例。校验签名、摘要和密钥后，在随机命名的新项目空卷中恢复。核对数据库权限、附件内容、审计数量、账单、实收与退款汇总，记录耗时及恢复时间点。演练结束停止隔离服务并保留卷供复核，不切换现网。复核后按数据保留流程处置隔离副本。
+4. 恢复演练通过后再执行 `npm run deploy:up`。升级失败时保持停写，先确认迁移兼容性、未决挂号和资金流水。新版本尚未通过验证时，用 `npm run deploy:rollback -- current` 重启最后一次通过验证的镜像。新版本已通过并登记时，用 `npm run deploy:rollback` 切回上一个成功版本。两者都不逆向修改数据库。迁移不兼容时先隔离恢复和核账，禁止覆盖原卷。回退后重新验证登录、挂号、缴费、报告读取与账务。

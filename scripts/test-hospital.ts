@@ -6,6 +6,10 @@ import { unlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export async function testHospital(t: TestContext) {
+  // 本机配置了真实邮件通道时，隔离测试仍只使用模拟服务。
+  process.env.HOS_QQ_SMTP_CODE = ''
+  process.env.HOS_RESEND_API_KEY = ''
+  process.env.HOS_EMAIL_FROM = ''
   process.env.NODE_ENV = 'test'
   process.env.HOS_LOCAL_DEMO = '1'
   process.env.HOS_WEB_ORIGIN = 'http://localhost:3000'

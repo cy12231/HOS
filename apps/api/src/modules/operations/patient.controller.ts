@@ -285,7 +285,11 @@ export class PatientController {
       const code = String(randomInt(100000, 1000000))
       let message
       const purpose = !mail && b.purpose === 'mobile' ? 'mobile' : emailPurpose(b.purpose)
-      check(mail ? purpose !== 'mobile' : purpose !== 'email', 400, '请核对验证码用途')
+      check(
+        mail ? purpose !== 'mobile' : purpose !== 'email' && purpose !== 'login',
+        400,
+        '请核对验证码用途',
+      )
       const target = purpose + ':' + key
       if (mail && purpose !== 'mobile') {
         message = await sendEmailCode(mail, purpose, code)
@@ -300,17 +304,32 @@ export class PatientController {
       return { message }
     }
     const password = b.password
-    check(validPassword(password), 400, passwordError)
+    const emailLogin = mode === 'login' && b.code !== undefined
+    if (emailLogin) {
+      fields(b, 'email', 'code')
+      check(
+        mail && typeof b.code === 'string' && /^\d{6}$/.test(b.code),
+        400,
+        '请输入邮箱和 6 位验证码',
+      )
+      await this.shared.verify('login:' + key, b.code)
+    }
     const token = randomBytes(32).toString('hex')
     const result = await this.transaction(async (tx) => {
       let a = await tx.portalAccount.findUnique({
         where: mail ? { emailHash: key } : { phoneHash: key },
       })
       if (mode === 'login') {
-        const ok = await matches(password, a?.passwordHash ?? 'missing')
-        check(a?.active && ok, 401, '登录账号或密码错误，或账号已停用')
+        if (emailLogin) {
+          check(a?.active, 401, '邮箱尚未注册或账号已停用')
+        } else {
+          check(validPassword(password), 400, passwordError)
+          const ok = await matches(password, a?.passwordHash ?? 'missing')
+          check(a?.active && ok, 401, '登录账号或密码错误，或账号已停用')
+        }
       } else {
         check(mode === 'register' || mode === 'reset')
+        check(validPassword(password), 400, passwordError)
         check(password === b.confirm, 400, '两次输入的密码不一致')
         await this.shared.verify(mode + ':' + key, b.code)
         const passwordHash = await hashPassword(password)
