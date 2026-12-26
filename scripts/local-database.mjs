@@ -18,7 +18,7 @@ if (!test && existsSync(database)) {
   const db = new DatabaseSync(database)
   try {
     db.exec('BEGIN IMMEDIATE')
-    for (const [table, column, index, columns] of [
+    for (const [table, column, index, columns, type = 'TEXT'] of [
       [
         'patients',
         'documentHash',
@@ -27,11 +27,23 @@ if (!test && existsSync(database)) {
       ],
       ['patient_accounts', 'phoneHash', 'patient_accounts_phoneHash_key', '"phoneHash"'],
       ['patient_accounts', 'emailHash', 'patient_accounts_emailHash_key', '"emailHash"'],
+      [
+        'cashier_attendance',
+        'scheduleVersion',
+        'cashier_attendance_scheduleId_scheduleVersion_key',
+        '"scheduleId","scheduleVersion"',
+        'INTEGER',
+      ],
+      ['cashier_windows', 'code', 'cashier_windows_code_key', '"code"'],
     ]) {
       const fields = db.prepare('PRAGMA table_info("' + table + '")').all()
       if (!fields.length) continue
       if (!fields.some((f) => f.name === column))
-        db.exec('ALTER TABLE "' + table + '" ADD COLUMN "' + column + '" TEXT')
+        db.exec('ALTER TABLE "' + table + '" ADD COLUMN "' + column + '" ' + type)
+      if (table === 'cashier_windows')
+        db.exec(
+          "UPDATE cashier_windows SET code='CK-'||upper(substr(replace(id,'-',''),1,12)) WHERE code IS NULL",
+        )
       db.exec(
         'CREATE UNIQUE INDEX IF NOT EXISTS "' + index + '" ON "' + table + '" (' + columns + ')',
       )
@@ -61,3 +73,7 @@ const r = spawnSync(
   },
 )
 if (r.status !== 0) process.exit(1)
+if (!test) {
+  const { installWindowConstraints } = await import('./window-constraints.mjs')
+  installWindowConstraints(database)
+}

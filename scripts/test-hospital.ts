@@ -2,10 +2,13 @@ import type { TestContext } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { unlinkSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import type { RequestHandler } from 'express'
 
-export async function testHospital(t: TestContext) {
+// 同进程顺序联调时只初始化一次空表。快照取自建表后、写入任何测试数据之前。
+let emptyDatabase: Buffer | undefined
+export async function testHospital(t: TestContext, testPage?: RequestHandler) {
   // 本机配置了真实邮件通道时，隔离测试仍只使用模拟服务。
   process.env.HOS_QQ_SMTP_CODE = ''
   process.env.HOS_RESEND_API_KEY = ''
@@ -14,22 +17,40 @@ export async function testHospital(t: TestContext) {
   process.env.HOS_LOCAL_DEMO = '1'
   process.env.HOS_WEB_ORIGIN = 'http://localhost:3000'
   const name = 'test-' + process.pid + '.db'
-  execFileSync(
-    process.execPath,
-    [
-      'packages/database/prisma-cli.mjs',
-      'db',
-      'push',
-      '--skip-generate',
-      '--schema',
-      'node_modules/.hos-demo/schema.prisma',
-    ],
-    { env: { ...process.env, DATABASE_URL: 'file:./' + name } },
-  )
-
-  return startHospital(t, true)
+  const dir = resolve('node_modules/.hos-demo')
+  const dbPath = resolve(dir, name)
+  assert.ok(!existsSync(dbPath), '隔离测试库已存在，禁止复用旧数据')
+  if (emptyDatabase) {
+    writeFileSync(dbPath, emptyDatabase, { flag: 'wx' })
+  } else {
+    execFileSync(
+      process.execPath,
+      [
+        resolve('packages/database/prisma-cli.mjs'),
+        'db',
+        'push',
+        '--skip-generate',
+        '--schema',
+        'schema.prisma',
+      ],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          CHECKPOINT_DISABLE: '1',
+          DO_NOT_TRACK: '1',
+          PRISMA_HIDE_UPDATE_MESSAGE: '1',
+          DATABASE_URL: 'file:./' + name,
+        },
+      },
+    )
+    const { installWindowConstraints } = await import('./window-constraints.mjs')
+    installWindowConstraints(dbPath)
+    emptyDatabase = readFileSync(dbPath)
+  }
+  return startHospital(t, true, testPage)
 }
-export async function startHospital(t: TestContext, sqlite: boolean) {
+export async function startHospital(t: TestContext, sqlite: boolean, testPage?: RequestHandler) {
   assert.equal(process.env.NODE_ENV, 'test')
   if (!sqlite) {
     assert.equal(process.env.HOS_LOCAL_DEMO, '0')
@@ -40,6 +61,7 @@ export async function startHospital(t: TestContext, sqlite: boolean) {
     await import('../apps/api/src/modules/operations/database')
   const { seed } = await import('../apps/api/src/modules/operations/fixtures')
   const app = await createApp()
+  if (sqlite && testPage) app.use(testPage)
   const db = app.get(Database).client
   t.after(async () => {
     await app.close()

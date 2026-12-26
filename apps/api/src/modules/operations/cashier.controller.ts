@@ -1,10 +1,12 @@
 import { submitOnce } from './operation-receipt'
+import { activeDuty, requireDuty } from './window-schedule'
+import { shiftSelect, type Desk } from './window-billing'
 import { Controller, Get, Inject, Post, Req } from '@nestjs/common'
 import type { Request } from 'express'
 import { Access, check, digest, found, str, type Context } from './access'
 import { localDay } from './database'
 import { activate, docHash, filing, summary } from './portal-identity'
-import { bookingOptions, booking, expire, registrations, type Desk } from './registration'
+import { bookingOptions, booking, expire, registrations } from './registration'
 import {
   bills,
   closeDay,
@@ -55,7 +57,15 @@ export class CashierController {
       check(c.role === 'CASHIER', 403)
       return c.tx.cashWindow.findMany({
         where: where(c),
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          code: true,
+          location: true,
+          serviceType: true,
+          serviceHours: true,
+          scheduleEnabled: true,
+        },
         orderBy: { name: 'asc' },
       })
     })
@@ -91,10 +101,27 @@ export class CashierController {
           const where = { actor, windowId: w.id }
           const select = { day: true, kind: true, channel: true, amount: true }
           const today = localDay()
-          if (action === 'dashboard')
+          if (action === 'dashboard') {
+            const shift = w.scheduleEnabled ? await activeDuty(c, w.id) : null
+            const canCollect =
+              c.can('门诊收费') && (!w.scheduleEnabled || shift?.position === 'PRIMARY')
+            // 班次可能跨营业日。只汇总本人在该窗口、本班实际经办的流水。
+            const totals = shift
+              ? await tx.payment.groupBy({
+                  by: ['kind'],
+                  where: { ...where, scheduleId: shift.id },
+                  _sum: { amount: true },
+                })
+              : []
             return {
               today,
-              pending: await pending(tx, d),
+              shiftTotals: shift
+                ? {
+                    paid: totals.find((x) => x.kind === '收费')?._sum.amount ?? 0,
+                    refunded: totals.find((x) => x.kind === '退款')?._sum.amount ?? 0,
+                  }
+                : null,
+              pending: canCollect ? await pending(tx, { ...d, scheduleId: shift?.id }) : [],
               payments: await tx.payment.findMany({
                 where: {
                   ...where,
@@ -103,6 +130,7 @@ export class CashierController {
                 select,
               }),
             }
+          }
           const payments = await tx.payment.findMany({
             where,
             select: { ...select, id: true, ticket: true },
@@ -137,6 +165,9 @@ export class CashierController {
             ),
           }
         }
+        // 身份与在岗校验先于业务回执，离岗后仍可核对已付款结果及本人历史、办理日结。
+        if (w.scheduleEnabled && !['paymentResult', 'refunds', 'close'].includes(action))
+          d.scheduleId = await requireDuty(c, w.id, action)
         const perform = async () => {
           if (action === 'close') return closeDay(tx, d, b)
           if (action === 'print') return printReceipt(tx, d, b)
@@ -145,17 +176,16 @@ export class CashierController {
           if (action === 'review') return reviewRefund(tx, d, b)
           if (action === 'refunds') {
             check(c.can('退费申请') || c.can('退费确认'), 403)
+            const review =
+              c.can('退费确认') &&
+              (!w.scheduleEnabled || (await activeDuty(c, w.id))?.position === 'REVIEW')
             const rows = await tx.refund.findMany({
               where: {
                 windowId: w.id,
-                OR: [
-                  { actor },
-                  { reviewer: actor },
-                  ...(c.can('退费确认') ? [{ status: '待审核' }] : []),
-                ],
+                OR: [{ actor }, { reviewer: actor }, ...(review ? [{ status: '待审核' }] : [])],
               },
               orderBy: { time: 'desc' },
-              include: { bill: true },
+              include: { bill: true, requestSchedule: shiftSelect, reviewSchedule: shiftSelect },
             })
             return {
               refunds: rows.map((r) => ({
@@ -163,6 +193,8 @@ export class CashierController {
                 number: r.bill.number,
                 amount: r.amount,
                 actor: r.actor,
+                requestShift: r.requestSchedule,
+                reviewShift: r.reviewSchedule,
                 status: r.status,
                 time: r.time,
                 reason: r.reason,
@@ -216,7 +248,7 @@ export class CashierController {
             }
           if (action === 'refund') return requestRefund(tx, p.id, d, b)
           if (['claim', 'release', 'pay'].includes(action)) return collect(tx, p.id, d, action, b)
-          return booking(tx, p, d, action, b)
+          return booking(tx, p, d, action, b, c.can('门诊收费'))
         }
         if (
           [

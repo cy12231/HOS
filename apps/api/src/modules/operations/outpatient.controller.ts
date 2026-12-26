@@ -5,6 +5,13 @@ import { Access, check, fields, found, str, valid, ver } from './access'
 import { once } from './clinical'
 import * as op from './outpatient'
 import * as flow from './queue'
+import { windows, setWindow, windowShifts } from './window-management'
+import { attendance, punch, releaseShiftClaims } from './window-attendance'
+import * as calendar from './window-calendar'
+import * as handover from './window-handover'
+import * as shiftRequests from './window-request'
+import { windowOperations } from './window-operations'
+import { setWindowControl } from './window-schedule'
 
 @Controller('outpatient')
 export class OutpatientController {
@@ -55,8 +62,44 @@ export class OutpatientController {
   @Get('finance') finance(@Req() r: Request) {
     return this.access.run(r, '财务监管', '财务监管查询', (c) => op.finance(c, r.query))
   }
+  @Get('window-statistics') windowStatistics(@Req() r: Request) {
+    return this.access.run(r, '窗口运营统计', '查询窗口运营统计', (c) =>
+      windowOperations(c, r.query, false),
+    )
+  }
+  @Get('window-alerts') windowAlerts(@Req() r: Request) {
+    return this.access.run(r, '窗口异常监管', '查询窗口运营异常', (c) =>
+      windowOperations(c, r.query, true),
+    )
+  }
   @Get('windows') windows(@Req() r: Request) {
-    return this.access.run(r, '收费窗口', '查看收费窗口', op.windows)
+    return this.access.run(r, '收费窗口', '查看收费窗口', windows)
+  }
+  @Get('window-attendance') attendance(@Req() r: Request) {
+    return this.access.run(r, '', '查看窗口考勤', (c) => attendance(c, r.query))
+  }
+  @Get('window-requests') requests(@Req() r: Request) {
+    return this.access.run(r, '', '查询窗口调班申请', (c) => shiftRequests.requests(c, r.query))
+  }
+  @Get('window-request-options') requestOptions(@Req() r: Request) {
+    return this.access.run(r, '调班申请', '查看可调整班次', (c) =>
+      shiftRequests.options(c, r.query),
+    )
+  }
+  @Get('window-closings') closings(@Req() r: Request) {
+    return this.access.run(r, '班结', '查询本人班结', (c) => handover.closings(c, r.query))
+  }
+  @Get('window-closing') closing(@Req() r: Request) {
+    return this.access.run(r, '班结', '核对本人班结单', (c) => handover.preview(c, r.query))
+  }
+  @Get('window-handovers') handovers(@Req() r: Request) {
+    return this.access.run(r, '', '查询窗口交接记录', (c) => handover.handovers(c, r.query))
+  }
+  @Get('window-calendar') calendar(@Req() r: Request) {
+    return this.access.run(r, '', '查询收费窗口排班', (c) => calendar.calendar(c, r.query))
+  }
+  @Get('window-shifts') windowShifts(@Req() r: Request) {
+    return this.access.run(r, '收费窗口', '查看窗口排班', (c) => windowShifts(c, r.query))
   }
   @Get('slots') slots(@Req() r: Request) {
     return this.access.run(r, '', '查看门诊出诊', (c) => op.slots(c, r.query))
@@ -89,7 +132,43 @@ export class OutpatientController {
       consultation: ['接诊工作台', '确认诊疗费', confirmCharge],
       cancelConsultation: ['接诊工作台', '撤销诊疗费', cancelCharge],
       price: ['收费项目', '维护收费项目', op.price],
-      window: ['收费窗口', '维护窗口授权', op.setWindow],
+      window: ['收费窗口', '维护窗口授权', setWindow],
+      shiftIn: ['上下班签到', '收费员上班签到', punch('SIGN_IN')],
+      shiftLeave: ['上下班签到', '收费员暂离', punch('LEAVE')],
+      shiftResume: ['上下班签到', '收费员返岗', punch('RESUME')],
+      shiftOut: ['上下班签到', '收费员下班签退', punch('SIGN_OUT')],
+      shiftAbsent: ['在岗监管', '确认收费员缺勤', punch('ABSENCE')],
+      shiftRelease: ['上下班签到', '释放本班待收订单', releaseShiftClaims],
+      shiftApply: ['调班申请', '提交调班申请', shiftRequests.apply],
+      shiftWithdraw: ['调班申请', '撤回调班申请', shiftRequests.decide('withdraw')],
+      shiftPartner: [
+        '调班申请',
+        r.body?.agree ? '同意换班或代班' : '拒绝换班或代班',
+        shiftRequests.decide('partner'),
+      ],
+      shiftReview: [
+        '调班审批',
+        r.body?.agree ? '批准调班申请' : '驳回调班申请',
+        shiftRequests.decide('review'),
+      ],
+      shiftSettle: ['班结', '确认班结并交班', handover.settle],
+      handoverAccept: ['交接班管理', '确认窗口接班', handover.processHandover('accept')],
+      handoverReport: ['交接班管理', '上报交接异常', handover.processHandover('report')],
+      handoverResolve: ['异常交班审批', '审批异常交班', handover.processHandover('resolve')],
+      shiftTemplate: ['收费窗口排班', '维护窗口班次模板', calendar.template],
+      shiftDraft: [
+        '收费窗口排班',
+        r.body?.id ? '修改窗口排班草稿' : '新增窗口排班草稿',
+        calendar.draft,
+      ],
+      shiftPublish: ['收费窗口排班', '发布窗口排班', calendar.publish],
+      shiftCopy: ['收费窗口排班', '复制窗口排班', calendar.copyWeek],
+      shiftCancel: ['收费窗口排班', '取消窗口排班', calendar.cancelPlan],
+      windowControl: [
+        '收费窗口排班',
+        r.body?.scheduleEnabled ? '启用窗口排班控制' : '关闭窗口排班控制',
+        setWindowControl,
+      ],
       review: [
         '患者管理',
         r.body?.decision ? '核验档案' : r.body?.active ? '启用患者账号' : '停用患者账号',

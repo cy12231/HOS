@@ -62,24 +62,29 @@ model Department {
 }
 
 model User {
-  consultations ConsultationCharge[]
-  windows       CashWindow[]
-  id            String               @id @default(uuid()) @db.Uuid
-  login         String               @unique
-  passwordHash  String
-  name          String
-  phone         String               @default("")
-  photo         Int                  @default(-1)
-  active        Boolean              @default(true)
-  version       Int                  @default(1)
-  role          RoleCode
-  identity      Role                 @relation(fields: [role], references: [code])
-  members       Membership[]
-  sessions      Session[]
-  revisions     RecordVersion[]
-  authored      ClinicalEntry[]      @relation("author")
-  assigned      ClinicalEntry[]      @relation("assignee")
-  executions    OrderExecution[]
+  createdWindowSchedules CashWindowSchedule[]  @relation("ScheduleCreator")
+  requestedShifts        CashierShiftRequest[] @relation("ShiftApplicant")
+  replacementShifts      CashierShiftRequest[] @relation("ShiftReplacement")
+  reviewedShifts         CashierShiftRequest[] @relation("ShiftReviewer")
+  reviewedHandovers      CashierHandover[]
+  consultations          ConsultationCharge[]
+  windows                CashWindow[]
+  id                     String                @id @default(uuid()) @db.Uuid
+  login                  String                @unique
+  passwordHash           String
+  name                   String
+  phone                  String                @default("")
+  photo                  Int                   @default(-1)
+  active                 Boolean               @default(true)
+  version                Int                   @default(1)
+  role                   RoleCode
+  identity               Role                  @relation(fields: [role], references: [code])
+  members                Membership[]
+  sessions               Session[]
+  revisions              RecordVersion[]
+  authored               ClinicalEntry[]       @relation("author")
+  assigned               ClinicalEntry[]       @relation("assignee")
+  executions             OrderExecution[]
 
   @@map("users")
 }
@@ -94,22 +99,23 @@ model Policy {
 }
 
 model Membership {
-  slots        ClinicSlot[]
-  intro        String           @default("")
-  triage       Boolean          @default(false)
-  examAllowed  Boolean          @default(false)
-  userId       String           @db.Uuid
-  departmentId String           @db.Uuid
-  user         User             @relation(fields: [userId], references: [id])
-  department   Department       @relation(fields: [departmentId], references: [id])
-  active       Boolean          @default(true)
-  granted      Boolean          @default(true)
-  validFrom    DateTime         @default(now()) @db.Timestamptz(3)
-  validUntil   DateTime?        @db.Timestamptz(3)
-  version      Int              @default(1)
-  shifts       Schedule[]
-  encounters   Encounter[]
-  care         CareAssignment[]
+  windowSchedules CashWindowSchedule[]
+  slots           ClinicSlot[]
+  intro           String               @default("")
+  triage          Boolean              @default(false)
+  examAllowed     Boolean              @default(false)
+  userId          String               @db.Uuid
+  departmentId    String               @db.Uuid
+  user            User                 @relation(fields: [userId], references: [id])
+  department      Department           @relation(fields: [departmentId], references: [id])
+  active          Boolean              @default(true)
+  granted         Boolean              @default(true)
+  validFrom       DateTime             @default(now()) @db.Timestamptz(3)
+  validUntil      DateTime?            @db.Timestamptz(3)
+  version         Int                  @default(1)
+  shifts          Schedule[]
+  encounters      Encounter[]
+  care            CareAssignment[]
 
   @@id([userId, departmentId])
   @@index([departmentId, active])
@@ -359,13 +365,19 @@ model ChargePrice {
 }
 
 model CashWindow {
-  id           String     @id @default(uuid()) @db.Uuid
-  name         String     @unique
-  departmentId String     @db.Uuid
-  department   Department @relation(fields: [departmentId], references: [id])
-  active       Boolean    @default(true)
-  version      Int        @default(1)
-  staff        User[]
+  scheduleEnabled Boolean              @default(false)
+  code            String?              @unique
+  location        String               @default("")
+  serviceType     String               @default("普通收费窗口")
+  serviceHours    String               @default("")
+  schedules       CashWindowSchedule[]
+  id              String               @id @default(uuid()) @db.Uuid
+  name            String               @unique
+  departmentId    String               @db.Uuid
+  department      Department           @relation(fields: [departmentId], references: [id])
+  active          Boolean              @default(true)
+  version         Int                  @default(1)
+  staff           User[]
 
   @@map("cashier_windows")
 }
@@ -437,63 +449,70 @@ model ConsultationCharge {
 }
 
 model Bill {
-  consultationId String?             @unique @db.Uuid
-  consultation   ConsultationCharge? @relation(fields: [consultationId], references: [id])
-  verifiedReturn Json?
-  claimedBy      String?
-  claimedAt      DateTime?           @db.Timestamptz(3)
-  claimedWindow  String?             @db.Uuid
-  refunds        Refund[]
-  id             String              @id @default(uuid()) @db.Uuid
-  number         String              @unique
-  registrationId String?             @unique @db.Uuid
-  registration   Registration?       @relation(fields: [registrationId], references: [id])
-  entryId        String?             @unique @db.Uuid
-  entry          ClinicalEntry?      @relation(fields: [entryId], references: [id])
-  patientId      String              @db.Uuid
-  patient        Patient             @relation(fields: [patientId], references: [id])
-  departmentId   String              @db.Uuid
-  department     Department          @relation(fields: [departmentId], references: [id])
-  lines          Json
-  amount         Int
-  status         String
-  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
-  payments       Payment[]
+  claimScheduleId String?             @db.Uuid
+  claimSchedule   CashWindowSchedule? @relation("ClaimShift", fields: [claimScheduleId], references: [id], onDelete: Restrict)
+  consultationId  String?             @unique @db.Uuid
+  consultation    ConsultationCharge? @relation(fields: [consultationId], references: [id])
+  verifiedReturn  Json?
+  claimedBy       String?
+  claimedAt       DateTime?           @db.Timestamptz(3)
+  claimedWindow   String?             @db.Uuid
+  refunds         Refund[]
+  id              String              @id @default(uuid()) @db.Uuid
+  number          String              @unique
+  registrationId  String?             @unique @db.Uuid
+  registration    Registration?       @relation(fields: [registrationId], references: [id])
+  entryId         String?             @unique @db.Uuid
+  entry           ClinicalEntry?      @relation(fields: [entryId], references: [id])
+  patientId       String              @db.Uuid
+  patient         Patient             @relation(fields: [patientId], references: [id])
+  departmentId    String              @db.Uuid
+  department      Department          @relation(fields: [departmentId], references: [id])
+  lines           Json
+  amount          Int
+  status          String
+  createdAt       DateTime            @default(now()) @db.Timestamptz(3)
+  payments        Payment[]
 
   @@index([patientId, status])
+  @@index([claimScheduleId])
   @@map("billing_orders")
 }
 
 model Payment {
-  id         String     @id @default(uuid()) @db.Uuid
-  billId     String     @db.Uuid
-  bill       Bill       @relation(fields: [billId], references: [id])
+  scheduleId String?             @db.Uuid
+  schedule   CashWindowSchedule? @relation("PaymentShift", fields: [scheduleId], references: [id], onDelete: Restrict)
+  id         String              @id @default(uuid()) @db.Uuid
+  billId     String              @db.Uuid
+  bill       Bill                @relation(fields: [billId], references: [id])
   kind       String
   amount     Int
   channel    String
-  ticket     String     @unique
+  ticket     String              @unique
   actor      String
-  windowId   String     @db.Uuid
+  windowId   String              @db.Uuid
   windowName String
   day        String
-  time       DateTime   @default(now()) @db.Timestamptz(3)
+  time       DateTime            @default(now()) @db.Timestamptz(3)
   prints     PrintLog[]
 
   @@index([actor, windowId, time])
   @@index([billId, kind])
   @@index([day, actor, windowId])
+  @@index([scheduleId])
   @@map("payment_events")
 }
 
 model Closing {
-  snapshot   Json?
-  id         String   @id @default(uuid()) @db.Uuid
-  actor      String
-  windowId   String   @db.Uuid
-  windowName String
-  day        String
-  net        Int
-  time       DateTime @default(now()) @db.Timestamptz(3)
+  shiftSummary Json?
+  snapshot     Json?
+  id           String   @id @default(uuid()) @db.Uuid
+  actor        String
+  windowId     String   @db.Uuid
+  windowName   String
+  day          String
+  net          Int
+  time         DateTime @default(now()) @db.Timestamptz(3)
 
   @@unique([day, actor, windowId])
   @@map("daily_closings")
@@ -583,31 +602,40 @@ model Reading {
 }
 
 model Refund {
-  quantities Json
-  ticket     String?  @unique
-  id         String   @id @default(uuid()) @db.Uuid
-  billId     String   @db.Uuid
-  bill       Bill     @relation(fields: [billId], references: [id])
-  amount     Int
-  reason     String
-  actor      String
-  windowId   String   @db.Uuid
-  reviewer   String?
-  status     String   @default("待审核")
-  time       DateTime @default(now()) @db.Timestamptz(3)
+  requestScheduleId String?             @db.Uuid
+  requestSchedule   CashWindowSchedule? @relation("RefundRequestShift", fields: [requestScheduleId], references: [id], onDelete: Restrict)
+  reviewScheduleId  String?             @db.Uuid
+  reviewSchedule    CashWindowSchedule? @relation("RefundReviewShift", fields: [reviewScheduleId], references: [id], onDelete: Restrict)
+  quantities        Json
+  ticket            String?             @unique
+  id                String              @id @default(uuid()) @db.Uuid
+  billId            String              @db.Uuid
+  bill              Bill                @relation(fields: [billId], references: [id])
+  amount            Int
+  reason            String
+  actor             String
+  windowId          String              @db.Uuid
+  reviewer          String?
+  status            String              @default("待审核")
+  time              DateTime            @default(now()) @db.Timestamptz(3)
 
   @@index([billId, status])
+  @@index([requestScheduleId])
+  @@index([reviewScheduleId])
   @@map("refund_requests")
 }
 
 model PrintLog {
-  id        String   @id @default(uuid()) @db.Uuid
-  paymentId String   @db.Uuid
-  payment   Payment  @relation(fields: [paymentId], references: [id])
-  actor     String
-  time      DateTime @default(now()) @db.Timestamptz(3)
+  scheduleId String?             @db.Uuid
+  schedule   CashWindowSchedule? @relation("PrintShift", fields: [scheduleId], references: [id], onDelete: Restrict)
+  id         String              @id @default(uuid()) @db.Uuid
+  paymentId  String              @db.Uuid
+  payment    Payment             @relation(fields: [paymentId], references: [id])
+  actor      String
+  time       DateTime            @default(now()) @db.Timestamptz(3)
 
   @@index([paymentId])
+  @@index([scheduleId])
   @@map("receipt_prints")
 }
 
@@ -622,4 +650,197 @@ model ReportAttachment {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 
   @@map("report_attachments")
+}
+
+enum CashierPosition {
+  PRIMARY
+  REVIEW
+}
+
+enum WindowShiftStatus {
+  DRAFT
+  PUBLISHED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXCEPTION
+}
+
+enum CashierDuty {
+  WAITING
+  ON_DUTY
+  AWAY
+  HANDOVER
+  SIGNED_OUT
+  ABSENT
+}
+
+enum CashierAttendanceEvent {
+  SIGN_IN
+  LEAVE
+  RESUME
+  BEGIN_HANDOVER
+  SIGN_OUT
+  ABSENCE
+}
+
+enum ShiftRequestKind {
+  CHANGE
+  SWAP
+  LEAVE
+  SUBSTITUTE
+  OVERTIME
+}
+
+enum ShiftRequestStatus {
+  WAITING_PARTNER
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum HandoverStatus {
+  PENDING
+  EXCEPTION
+  CONFIRMED
+  CLOSED
+}
+
+model CashierShiftTemplate {
+  id          String               @id @default(uuid()) @db.Uuid
+  name        String               @unique
+  // 当结束分钟数小于开始分钟数时，结束时间在次日。
+  startMinute Int
+  endMinute   Int
+  active      Boolean              @default(true)
+  version     Int                  @default(1)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @db.Timestamptz(3)
+  schedules   CashWindowSchedule[]
+
+  @@map("cashier_shift_templates")
+}
+
+model CashWindowSchedule {
+  id             String                @id @default(uuid()) @db.Uuid
+  windowId       String                @db.Uuid
+  window         CashWindow            @relation(fields: [windowId], references: [id], onDelete: Restrict)
+  cashierId      String                @db.Uuid
+  departmentId   String                @db.Uuid
+  member         Membership            @relation(fields: [cashierId, departmentId], references: [userId, departmentId], onDelete: Restrict)
+  templateId     String?               @db.Uuid
+  template       CashierShiftTemplate? @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  shiftName      String
+  startAt        DateTime              @db.Timestamptz(3)
+  endAt          DateTime              @db.Timestamptz(3)
+  position       CashierPosition       @default(PRIMARY)
+  status         WindowShiftStatus     @default(DRAFT)
+  duty           CashierDuty           @default(WAITING)
+  remark         String                @default("")
+  createdBy      String                @db.Uuid
+  creator        User                  @relation("ScheduleCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  publishedAt    DateTime?             @db.Timestamptz(3)
+  version        Int                   @default(1)
+  createdAt      DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime              @updatedAt @db.Timestamptz(3)
+  attendance     CashierAttendance[]
+  requests       CashierShiftRequest[] @relation("SourceShift")
+  swaps          CashierShiftRequest[] @relation("TargetShift")
+  outgoing       CashierHandover?      @relation("OutgoingShift")
+  incoming       CashierHandover?      @relation("IncomingShift")
+  closing        CashierShiftClosing?
+  claims         Bill[]                @relation("ClaimShift")
+  payments       Payment[]             @relation("PaymentShift")
+  prints         PrintLog[]            @relation("PrintShift")
+  refundRequests Refund[]              @relation("RefundRequestShift")
+  refundReviews  Refund[]              @relation("RefundReviewShift")
+
+  @@index([windowId, status, startAt])
+  @@index([cashierId, startAt])
+  @@index([departmentId, startAt])
+  @@index([templateId])
+  @@map("cash_window_schedules")
+}
+
+model CashierAttendance {
+  // 打卡写入后的排班版本，旧记录可为空。同毫秒打卡按版本排序。
+  scheduleVersion Int?
+  id              String                 @id @default(uuid()) @db.Uuid
+  scheduleId      String                 @db.Uuid
+  schedule        CashWindowSchedule     @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  event           CashierAttendanceEvent
+  requestId       String
+  reason          String                 @default("")
+  time            DateTime               @default(now()) @db.Timestamptz(3)
+
+  @@unique([scheduleId, requestId])
+  @@unique([scheduleId, scheduleVersion])
+  @@index([scheduleId, time])
+  @@map("cashier_attendance")
+}
+
+model CashierShiftRequest {
+  id                 String              @id @default(uuid()) @db.Uuid
+  scheduleId         String              @db.Uuid
+  schedule           CashWindowSchedule  @relation("SourceShift", fields: [scheduleId], references: [id], onDelete: Restrict)
+  targetId           String?             @db.Uuid
+  target             CashWindowSchedule? @relation("TargetShift", fields: [targetId], references: [id], onDelete: Restrict)
+  applicantId        String              @db.Uuid
+  applicant          User                @relation("ShiftApplicant", fields: [applicantId], references: [id], onDelete: Restrict)
+  replacementId      String?             @db.Uuid
+  replacement        User?               @relation("ShiftReplacement", fields: [replacementId], references: [id], onDelete: Restrict)
+  reviewerId         String?             @db.Uuid
+  reviewer           User?               @relation("ShiftReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  kind               ShiftRequestKind
+  requestedStart     DateTime?           @db.Timestamptz(3)
+  requestedEnd       DateTime?           @db.Timestamptz(3)
+  reason             String
+  status             ShiftRequestStatus  @default(PENDING)
+  partnerConfirmedAt DateTime?           @db.Timestamptz(3)
+  reviewedAt         DateTime?           @db.Timestamptz(3)
+  reviewNote         String?
+  version            Int                 @default(1)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@index([applicantId, createdAt])
+  @@index([scheduleId, status])
+  @@index([status, createdAt])
+  @@map("cashier_shift_requests")
+}
+
+model CashierHandover {
+  id              String              @id @default(uuid()) @db.Uuid
+  fromScheduleId  String              @unique @db.Uuid
+  fromSchedule    CashWindowSchedule  @relation("OutgoingShift", fields: [fromScheduleId], references: [id], onDelete: Restrict)
+  toScheduleId    String?             @unique @db.Uuid
+  toSchedule      CashWindowSchedule? @relation("IncomingShift", fields: [toScheduleId], references: [id], onDelete: Restrict)
+  status          HandoverStatus      @default(PENDING)
+  notes           String              @default("")
+  exceptionReason String?
+  reviewedBy      String?             @db.Uuid
+  reviewer        User?               @relation(fields: [reviewedBy], references: [id], onDelete: Restrict)
+  confirmedAt     DateTime?           @db.Timestamptz(3)
+  version         Int                 @default(1)
+  createdAt       DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("cashier_handovers")
+}
+
+model CashierShiftClosing {
+  id           String             @id @default(uuid()) @db.Uuid
+  scheduleId   String             @unique @db.Uuid
+  schedule     CashWindowSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  // 金额统一按分记录，跨日明细保存在快照中。
+  received     Int
+  refunded     Int
+  net          Int
+  expectedCash Int
+  actualCash   Int
+  difference   Int
+  snapshot     Json
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+
+  @@map("cashier_shift_closings")
 }

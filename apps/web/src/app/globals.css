@@ -545,3 +545,431 @@ input[type='checkbox'] {
     font-size: 18px;
   }
 }
+
+.modal:has(.window-editor),
+.modal:has(.window-day) {
+  width: min(94vw, 620px);
+}
+.window-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 14px;
+}
+.window-fields label,
+.window-cell,
+.window-people,
+.window-shift {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.window-fields input,
+.window-fields select,
+.window-editor fieldset > input {
+  width: 100%;
+  min-width: 0;
+}
+.window-hours {
+  flex-wrap: wrap;
+}
+.window-editor fieldset {
+  min-width: 0;
+}
+.window-editor .handoff-items {
+  margin-top: 8px;
+  max-height: 160px;
+}
+.window-cell {
+  justify-items: start;
+  max-width: 16em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.window-cell small,
+.window-shift small {
+  color: var(--muted);
+}
+.window-people {
+  max-height: 108px;
+  overflow: auto;
+}
+.window-shift {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.window-day > .link {
+  margin-top: 16px;
+}
+
+.wc-bar,
+.wc-buttons,
+.wc-toggle,
+.wc-add {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.wc-bar {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.wc-toggle {
+  padding: 4px;
+  background: #eef4f6;
+  border-radius: 10px;
+  gap: 0;
+}
+.wc-toggle button {
+  border-radius: 7px;
+  padding: 6px 14px;
+  color: var(--muted);
+}
+.wc-toggle [aria-pressed='true'] {
+  color: var(--teal);
+  font-weight: 600;
+  background: white;
+  box-shadow: 0 2px 6px #234e6310;
+}
+.wc-count {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.wc-board .filters select {
+  max-width: 100%;
+}
+.wc-board .table-wrap,
+.wc-month {
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+}
+.wc-board small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.wc-grid {
+  table-layout: fixed;
+  min-width: 1030px;
+  white-space: normal;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.wc-grid th,
+.wc-grid td {
+  padding: 9px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.wc-grid th:first-child {
+  position: sticky;
+  left: 0;
+  width: 156px;
+  z-index: 1;
+}
+.wc-grid tbody th {
+  background: #f8fbfc;
+  color: var(--ink);
+}
+.wc-grid tbody th small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.wc-grid thead th:not(:first-child) {
+  text-align: center;
+}
+.wc-grid thead button {
+  justify-content: center;
+  width: 100%;
+  font-size: 13px;
+  white-space: normal;
+}
+.wc-grid tr:last-child th[scope='row'] {
+  border-bottom: 0;
+}
+.wc-grid tr > :last-child {
+  border-right: 0;
+}
+.wc-grid td {
+  vertical-align: top;
+  height: 106px;
+}
+.wc-slots {
+  display: grid;
+  gap: 7px;
+}
+.wc-chip,
+.wc-add {
+  border-radius: 8px;
+  width: 100%;
+  padding: 8px;
+  display: grid;
+  text-align: left;
+  font-size: 13px;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.wc-add {
+  border: 1px dashed #c4d8dc;
+  display: flex;
+  justify-content: center;
+  color: var(--teal);
+  min-height: 35px;
+}
+.wc-add:only-child {
+  min-height: 82px;
+}
+.wc-add:hover {
+  background: var(--mint);
+  border-color: var(--teal);
+}
+.wc-chip:hover,
+.wc-month button:enabled:hover {
+  box-shadow: inset 0 0 0 1px var(--teal);
+}
+.wc-single {
+  min-width: 0;
+}
+.wc-single .wc-slots {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.wc-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.wc-month strong {
+  text-align: center;
+  padding: 10px;
+  background: #f2f6fa;
+  font-size: 14px;
+}
+.wc-month button {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  min-height: 106px;
+  padding: 9px;
+  background: white;
+  min-width: 0;
+}
+.wc-month button:disabled {
+  background: #f6f9fb;
+  opacity: 1;
+  color: #a3aeb9;
+}
+.wc-month button span {
+  padding: 3px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.wc-board [data-today='true'] {
+  background: #effbf9;
+  color: var(--teal);
+}
+.wc-board [data-status] {
+  background: var(--mint);
+  color: #046d65;
+}
+.wc-board [data-status='DRAFT'] {
+  background: #fff4da;
+  color: #89570a;
+}
+.wc-board [data-status='IN_PROGRESS'] {
+  background: #e6f3ff;
+  color: #195991;
+}
+.wc-board [data-status='COMPLETED'],
+.wc-board [data-status='CANCELLED'] {
+  background: #eef2f6;
+  color: #526477;
+}
+.wc-board [data-status='CANCELLED'] {
+  text-decoration: line-through;
+}
+.wc-board [data-status='EXCEPTION'] {
+  background: #ffefeb;
+  color: #b44137;
+}
+@media (max-width: 700px) {
+  .wc-grid th:first-child {
+    width: 106px;
+  }
+  .wc-month button {
+    padding: 4px;
+    min-height: 78px;
+    font-size: 12px;
+  }
+  .wc-month button span {
+    padding: 1px;
+    font-size: 11px;
+  }
+  .wc-buttons .secondary,
+  .wc-toggle button {
+    padding: 6px 9px;
+  }
+  .wc-bar .wc-buttons {
+    max-width: 100%;
+  }
+  .wc-bar strong {
+    font-size: 13px;
+  }
+}
+
+.wo-page,
+.wo-overview {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.wo-page .metrics {
+  margin: 0;
+}
+.wo-page .filters > input:not([type='checkbox']),
+.wo-page select {
+  width: auto;
+  max-width: 100%;
+}
+.wo-page input[aria-label='收费员工号'] {
+  max-width: 160px;
+}
+.wo-line {
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.wo-line b {
+  color: var(--teal);
+}
+.wo-detail {
+  min-width: 13em;
+  max-width: 27em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1100px) {
+  .wo-overview {
+    grid-template-columns: minmax(0, 2fr) minmax(275px, 1fr);
+  }
+}
+.duty-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  margin-bottom: var(--gap);
+  border-left: 4px solid var(--teal);
+}
+.duty-bar small {
+  display: block;
+  color: var(--muted);
+}
+.duty-bar > .link:last-child {
+  margin-left: auto;
+}
+.request-time {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.shift-form label.request-gap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #89570a;
+}
+.shift-form .request-gap input[type='checkbox'] {
+  width: auto;
+  flex-shrink: 0;
+}
+.request-change {
+  white-space: normal;
+  min-width: 160px;
+  max-width: 300px;
+  overflow-wrap: anywhere;
+}
+.badge:is([data-label='待同事确认'], [data-label='待审批']) {
+  color: #89570a;
+  background: #fff4da;
+}
+.badge[data-label='已通过'] {
+  color: #046d65;
+  background: var(--mint);
+}
+.shift-amounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  margin: 16px 0;
+  color: #266662;
+  background: #f0f8f8;
+  border-radius: 10px;
+}
+.shift-amounts b {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.shift-error {
+  color: #b93838;
+}
+.shift-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.shift-lines > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e5ecee;
+  overflow-wrap: anywhere;
+}
+.shift-form,
+.shift-form label {
+  display: grid;
+  gap: 10px;
+}
+.shift-form {
+  margin-top: 16px;
+}
+.shift-form :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+}
+.badge:is([data-label='交接异常']) {
+  color: #b93838;
+  background: #fff0ee;
+}
+.badge:is([data-label='待接班'], [data-label='交班中'], [data-label='待班结']) {
+  color: #89570a;
+  background: #fff4da;
+}
+.badge:is([data-label='已接班'], [data-label='已班结'], [data-label='已办结']) {
+  color: #046d65;
+  background: var(--mint);
+}
+.badge:is([data-label='在岗'], [data-label='已签退']) {
+  background: var(--mint);
+  color: #046d65;
+}
+.badge:is([data-label='暂离'], [data-label='待签到']) {
+  background: #fff4da;
+  color: #89570a;
+}
+.badge:is([data-label='缺勤'], [data-label='超时未签退'], [data-label='已过未签到']) {
+  background: #ffefeb;
+  color: #b44137;
+}

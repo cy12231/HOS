@@ -4,6 +4,7 @@ import {
   existsSync,
   readFileSync,
   writeFileSync,
+  renameSync,
   mkdirSync,
   createReadStream,
   unlinkSync,
@@ -14,6 +15,7 @@ import assert from 'node:assert/strict'
 import { resolve, join } from 'node:path'
 import { parseEnv } from 'node:util'
 import { smoke, checkUrl } from './release-health.mjs'
+import { checkUpgrade, publishWindows } from './window-release.mjs'
 
 const dir = resolve('infra/deploy/private')
 const file = join(dir, 'release.env'),
@@ -96,6 +98,7 @@ async function run() {
   if (!existsSync(file)) throw new Error('请先运行 npm run deploy:init')
   const conf = parseEnv(read(file))
   const drill = cmd === 'drill'
+  const windowUpgrade = cmd === 'window-upgrade'
   const checkOnly = cmd === 'check' || (drill && arg === '--check')
   const sandbox = 'hos-drill-' + random(8)
   if (drill) {
@@ -175,7 +178,14 @@ async function run() {
       {
         windowsHide: true,
         encoding: 'utf8',
-        env: { ...env, ...(drill ? conf : {}), HOS_RELEASE: version },
+        env: {
+          ...env,
+          ...(drill ? conf : {}),
+          ...(project.startsWith('hos-restore-')
+            ? { HOS_EMAIL_FROM: '', HOS_QQ_SMTP_CODE: '', HOS_RESEND_API_KEY: '' }
+            : {}),
+          HOS_RELEASE: version,
+        },
         stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
       },
     )
@@ -214,15 +224,15 @@ async function run() {
         true,
       ),
     )
-  const start = async () => {
+  const start = async (windows = false) => {
     up('api', 'web')
     compose(['up', '-d', '--no-deps', '--force-recreate', '--wait', 'gateway'])
-    await smoke(origin, read(cert))
+    await smoke(origin, read(cert), windows)
   }
   if (cmd === 'stop') return compose(['stop', 'gateway', 'api', 'web', ...data])
   function verifyIsolation() {
     const config = JSON.parse(compose(['config', '--format', 'json'], true))
-    assert.ok(drill && (project === sandbox || /^hos-restore-[a-f0-9]{12}$/.test(project)))
+    assert.ok((drill && project === sandbox) || /^hos-restore-[a-f0-9]{12}$/.test(project))
     assert.equal(config.name, project)
     for (const key of ['pgdata', 'objects', 'redisdata']) {
       const volume = config.volumes[key]
@@ -235,7 +245,7 @@ async function run() {
         api.HOS_PORTAL_KEY === conf.HOS_PORTAL_KEY,
     )
   }
-  async function restore(arg) {
+  async function restore(arg, candidate) {
     if (!(drill ? arg === sandbox : /^snapshot-\d{13}$/.test(arg)))
       throw new Error('请指定备份编号')
     const { signature, ...meta } = JSON.parse(read(join(backups, arg + '.json')))
@@ -247,7 +257,7 @@ async function run() {
       throw new Error('备份摘要或患者密钥不匹配')
     version = meta.version
     project = 'hos-restore-' + random(6)
-    if (drill) verifyIsolation()
+    verifyIsolation()
     console.log('隔离恢复项目', project)
     const started = Date.now()
     try {
@@ -263,13 +273,22 @@ async function run() {
       if (JSON.stringify(meta.report) !== JSON.stringify(reports()))
         throw new Error('恢复核对结果不一致')
       console.log('备份时间', meta.at, '恢复核对通过，耗时（秒）', (Date.now() - started) / 1000)
+      if (candidate) {
+        version = candidate
+        once('migrate')
+        once('bootstrap')
+        const migrated = reports()
+        checkUpgrade(meta.report, migrated)
+        console.log('隔离库升级、窗口排班约束与原有业务核对通过。')
+        return migrated
+      }
     } finally {
       if (drill) compose(['down', '--volumes'])
       else compose(['stop', 'postgres', 'minio'])
     }
     return
   }
-  async function backup() {
+  async function backup(resume = true) {
     if (!active.current) throw new Error('未发现已部署版本')
     const id = drill ? sandbox : 'snapshot-' + Date.now()
     try {
@@ -296,8 +315,10 @@ async function run() {
       save(join(backups, id + '.json'), JSON.stringify({ ...meta, signature: sign(meta) }))
       console.log('冷备完成', id, at)
     } finally {
-      up(...data)
-      await start()
+      if (resume) {
+        up(...data)
+        await start()
+      }
     }
     return id
   }
@@ -338,10 +359,10 @@ async function run() {
         ? 'https://localhost:' + (conf.HOS_LOCAL_HTTPS_PORT || conf.HOS_HTTPS_PORT)
         : origin
     console.log('正在验证', target)
-    return smoke(target, read(cert))
+    return smoke(target, read(cert), arg === 'windows')
   }
   compose(['config', '--quiet'])
-  if (checkOnly || drill) {
+  if (checkOnly || drill || windowUpgrade) {
     const { services } = JSON.parse(compose(['config', '--format', 'json'], true))
     const ports = Object.values(services).flatMap((s) => s.ports || [])
     if (
@@ -362,7 +383,21 @@ async function run() {
   }
   if (drill) verifyIsolation()
   if (checkOnly) return console.log('部署配置、密钥格式、证书和 Compose 解析通过。')
-  if (cmd === 'up' || drill) {
+  if (cmd === 'up' || drill || windowUpgrade) {
+    if (windowUpgrade) {
+      assert.match(active.current ?? '', /^r\d{13}$/, '未找到已发布版本，不能执行原库升级')
+      for (const volume of ['pgdata', 'objects', 'redisdata']) {
+        const name = project + '_' + volume
+        const info = spawnSync('docker', ['volume', 'inspect', '--format', '{{.Name}}', name], {
+          encoding: 'utf8',
+          windowsHide: true,
+        })
+        assert.ok(
+          info.status === 0 && info.stdout.trim() === name,
+          '找不到原有数据卷 ' + name + '，已中止，避免在空卷中初始化',
+        )
+      }
+    }
     if (drill && !/^r\d{13}$/.test(active.current)) throw new Error('缺少已发布的回退版本')
     version = drill ? sandbox : 'r' + Date.now()
     // 分次交给 BuildKit，避免多个镜像同时压缩和解包。所有构建成功后再停旧服务。
@@ -383,7 +418,7 @@ async function run() {
       once('bucket-init')
       once('migrate')
       once('bootstrap')
-      reports()
+      return reports()
     }
     if (drill) {
       console.log('独立演练项目', sandbox, origin)
@@ -433,6 +468,47 @@ async function run() {
           if (existsSync(path)) unlinkSync(path)
         }
       }
+      return
+    }
+    if (windowUpgrade) {
+      const candidate = version
+      version = active.current
+      const running = compose(['ps', '--services', '--status', 'running'], true).split(/\s+/)
+      up(...data)
+      const snapshot = await publishWindows({
+        backup: () => backup(false),
+        rehearse: async (id) => {
+          try {
+            return await restore(id, candidate)
+          } finally {
+            project = 'hos-release'
+            version = active.current
+          }
+        },
+        resume: async () => {
+          up(...data)
+          if (running.includes('gateway')) await start()
+          else {
+            const workers = running.filter((s) => s === 'api' || s === 'web')
+            if (workers.length) up(...workers)
+          }
+        },
+        migrate: () => {
+          version = candidate
+          return prepare()
+        },
+        verify: () => start(true),
+        record: (id) => {
+          const temp = state + '.' + candidate
+          save(temp, JSON.stringify({ current: candidate, previous: active.current, snapshot: id }))
+          renameSync(temp, state)
+        },
+        stop: (id) => {
+          console.error('升级未通过，保留旧版本登记和冷备 ' + id + '。请先核查迁移状态再恢复服务。')
+          compose(['stop', 'gateway', 'api', 'web'])
+        },
+      })
+      console.log('收费窗口升级和上线检查通过', version, origin, '冷备', snapshot)
       return
     }
     if (active.current) compose(['stop', 'gateway', 'web', 'api'])

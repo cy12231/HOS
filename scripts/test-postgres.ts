@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, cpSync, rmSync } from 'node:fs'
+import { mkdtempSync, cpSync, rmSync, readdirSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { PrismaClient } from '@prisma/client'
 import { startHospital } from './test-hospital'
@@ -133,6 +133,146 @@ test('PostgreSQL · 四角色历史库升级', async () => {
   })
 })
 
+test('PostgreSQL · 7.1 窗口排班旧库升级、并发约束与应用账号权限', async () => {
+  await isolated(async (owner) => {
+    const tmp = mkdtempSync(resolve('node_modules/hos-window-upgrade-'))
+    try {
+      cpSync(join(root, 'schema.prisma'), join(tmp, 'schema.prisma'))
+      for (const path of readdirSync(join(root, 'migrations'))) {
+        if (path === 'migration_lock.toml' || path < '202612240001_window_schedule_foundation')
+          cpSync(join(root, 'migrations', path), join(tmp, 'migrations', path), { recursive: true })
+      }
+      deploy(tmp)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+    const { seed } = await import('../apps/api/src/modules/operations/fixtures')
+    await seed(owner, '123456', false)
+    const { id: departmentId } = await owner.department.findUniqueOrThrow({
+      where: { code: 'heart' },
+    })
+    const { id: createdBy } = await owner.user.findUniqueOrThrow({ where: { login: '10001' } })
+    const staff = []
+    for (const login of ['20001', '20002']) {
+      const { id } = await owner.user.create({
+        data: {
+          login,
+          role: 'CASHIER',
+          name: '模拟收费员',
+          passwordHash: 'disabled',
+          members: { create: { departmentId } },
+        },
+      })
+      staff.push({ id })
+    }
+    // 必须用旧版列创建样本，当前 Prisma 客户端会主动写入新增字段的默认值。
+    const windowId = randomUUID()
+    await owner.$executeRaw`INSERT INTO cashier_windows (id,name,"departmentId")
+      VALUES (${windowId}::uuid,'旧收费窗口',${departmentId}::uuid)`
+    for (const { id } of staff)
+      await owner.$executeRaw`INSERT INTO "_CashWindowToUser" ("A","B") VALUES (${windowId}::uuid,${id}::uuid)`
+    const oldPolicy = await owner.policy.findUniqueOrThrow({ where: { role: 'CASHIER' } })
+    deploy()
+    const db = new PrismaClient()
+    try {
+      const w = await db.cashWindow.findUniqueOrThrow({
+        where: { id: windowId },
+        include: { staff: true },
+      })
+      assert.equal(w.scheduleEnabled, false)
+      assert.match(w.code!, /^CK-[A-F0-9]{12}$/)
+      await assert.rejects(
+        db.cashWindow.create({ data: { departmentId, name: '冲突窗口', code: w.code } }),
+        { code: 'P2002' },
+      )
+      assert.equal(w.staff.length, 2)
+      assert.deepEqual(await db.policy.findUniqueOrThrow({ where: { role: 'CASHIER' } }), oldPolicy)
+      execFileSync(process.execPath, ['packages/database/verify.mjs'], { stdio: 'inherit' })
+      const second = await db.cashWindow.create({
+        data: { departmentId, name: '第二窗口', staff: { connect: staff } },
+      })
+      const startAt = new Date(Date.now() + 86400000)
+      const endAt = new Date(+startAt + 3600000)
+      const data = {
+        windowId,
+        departmentId,
+        createdBy,
+        startAt,
+        endAt,
+        cashierId: staff[0]!.id,
+        shiftName: '模拟班次',
+      }
+      const races = await Promise.allSettled(
+        staff.map(({ id }) => db.cashWindowSchedule.create({ data: { ...data, cashierId: id } })),
+      )
+      assert.equal(races.filter((r) => r.status === 'fulfilled').length, 1)
+      const winner = await db.cashWindowSchedule.findFirstOrThrow()
+      const cashierId = winner.cashierId
+      const other = staff.find((s) => s.id !== cashierId)!.id
+      await assert.rejects(
+        db.cashWindowSchedule.create({ data: { ...data, windowId: second.id, cashierId } }),
+      )
+      await db.cashWindowSchedule.create({
+        data: { ...data, cashierId: other, position: 'REVIEW' },
+      })
+      await db.cashWindowSchedule.create({
+        data: { ...data, cashierId, startAt: endAt, endAt: new Date(+endAt + 3600000) },
+      })
+      const scheduleId = winner.id
+      const where = { id: scheduleId }
+      await assert.rejects(
+        db.cashWindowSchedule.update({ where, data: { status: 'IN_PROGRESS', duty: 'ON_DUTY' } }),
+      )
+      await db.cashWindowSchedule.update({
+        where,
+        data: { status: 'PUBLISHED', publishedAt: new Date() },
+      })
+      await assert.rejects(
+        db.cashWindowSchedule.update({ where, data: { status: 'EXCEPTION', duty: 'SIGNED_OUT' } }),
+      )
+      await db.cashWindowSchedule.update({
+        where,
+        data: { status: 'IN_PROGRESS', duty: 'ON_DUTY' },
+      })
+      await assert.rejects(db.cashWindowSchedule.update({ where, data: { windowId: second.id } }))
+      const event = await db.cashierAttendance.create({
+        data: { scheduleId, event: 'SIGN_IN', requestId: randomUUID() },
+      })
+      await assert.rejects(
+        db.cashierAttendance.update({ where: { id: event.id }, data: { reason: '禁止修改' } }),
+      )
+      await assert.rejects(
+        db.cashierAttendance.create({
+          data: { scheduleId, event: 'SIGN_IN', requestId: randomUUID() },
+        }),
+      )
+      await assert.rejects(
+        db.cashierShiftClosing.create({
+          data: {
+            scheduleId,
+            received: 20,
+            refunded: 5,
+            net: 20,
+            actualCash: 15,
+            expectedCash: 15,
+            difference: 0,
+            snapshot: {},
+          },
+        }),
+      )
+      await db.cashWindowSchedule.update({
+        where,
+        data: { status: 'COMPLETED', duty: 'SIGNED_OUT' },
+      })
+      await assert.rejects(
+        db.cashWindowSchedule.update({ where, data: { status: 'PUBLISHED', duty: 'WAITING' } }),
+      )
+    } finally {
+      await db.$disconnect()
+    }
+  })
+})
+
 test('PostgreSQL · 空库联调', async (t) => {
   await isolated(async (owner) => {
     deploy()
@@ -181,12 +321,18 @@ test('PostgreSQL · 空库联调', async (t) => {
         await admin(action + 'window', 'POST', {
           name: '窗口' + login,
           active: true,
+          code: 'ck-' + login,
+          location: '门诊一楼',
+          serviceType: '综合服务窗口',
+          serviceHours: '20:00-08:00',
           staff: [login],
           dept: 'heart',
         })
       const w = (await admin('/outpatient/windows')).list.find(
         (x: { name: string }) => x.name === '窗口20001',
       )
+      assert.equal(w.code, 'CK-20001')
+      assert.equal(w.serviceHours, '20:00-08:00')
       const windowId = w.id
       const post = (a: string, body: object, status = 201, key: string = randomUUID()) =>
         cashier('/cashier/' + a, 'POST', { windowId, ...body }, status, key)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { DutyBar, useWindowDuty } from './window-attendance'
 import { useHospital } from './model'
-import { request, useSubmission } from './api'
+import { useQuery, useSubmission } from './api'
 import { Modal, Table, Title, Badge } from './ui'
 import {
   Booking,
@@ -13,6 +14,8 @@ import {
   channels,
   when,
   money,
+  shiftText,
+  type ReceiptShift,
   type Act,
   type Flow,
   type Reg,
@@ -22,7 +25,15 @@ import {
   type Bill,
   type Person,
 } from './portal'
-type Window = { id: string; name: string }
+type Window = {
+  scheduleEnabled: boolean
+  id: string
+  name: string
+  code: string | null
+  location: string
+  serviceType: string
+  serviceHours: string
+}
 type Result = {
   patient?: Person & { birthYear: string | null }
   doctors?: ClinicDoctor[]
@@ -39,6 +50,7 @@ type Result = {
   similar?: boolean
   ticket?: string
   today: string
+  shiftTotals?: { paid: number; refunded: number } | null
   pending?: {
     name: string
     number: string
@@ -48,6 +60,8 @@ type Result = {
     amount: number
   }[]
   refunds?: {
+    requestShift?: ReceiptShift
+    reviewShift?: ReceiptShift
     id: string
     number: string
     amount: number
@@ -107,6 +121,15 @@ function Dashboard({ r, find }: { r: Result; find?: (n: string) => void }) {
   })
   return (
     <>
+      {r.shiftTotals && (
+        <div className="summary filters">
+          <strong>本班小计</strong>
+          <span>收费 {money(r.shiftTotals.paid)}</span>
+          <span>退费 {money(r.shiftTotals.refunded)}</span>
+          <strong>净额 {money(r.shiftTotals.paid - r.shiftTotals.refunded)}</strong>
+          <small>按本人当班流水统计，含跨日部分</small>
+        </div>
+      )}
       <Stats
         staff
         items={[
@@ -272,14 +295,17 @@ function Reconcile({ r, act, windowName }: { r: Result; act: Act; windowName: st
     </section>
   )
 }
-function Desk({ w }: { w: Window }) {
+type Access = 'legacy' | 'PRIMARY' | 'REVIEW' | 'offline'
+function Desk({ w, access }: { w: Window; access: Access }) {
   const { data, page, user, go, notify } = useHospital()
   const can = (n: string) => data.permissions.includes(n)
+  const primary = access === 'legacy' || access === 'PRIMARY'
+  const review = (access === 'legacy' || access === 'REVIEW') && can('退费确认')
   const tabs =
     page === '患者管理'
       ? patientTabs.filter(can)
       : page === '退费管理'
-        ? [...(can('退费申请') ? ['退费申请'] : []), '待处理退费', '退费记录']
+        ? [...(primary && can('退费申请') ? ['退费申请'] : []), '待处理退费', '退费记录']
         : []
   const [tab, choose] = useState(tabs[0] ?? ''),
     [query, setQuery] = useState(''),
@@ -712,10 +738,14 @@ function Desk({ w }: { w: Window }) {
                     x.items,
                     money(x.amount),
                     x.reason,
-                    x.actor,
+                    <>
+                      {x.actor}
+                      {x.requestShift && <small>申请 · {shiftText(x.requestShift)}</small>}
+                      {x.reviewShift && <small>复核 · {shiftText(x.reviewShift)}</small>}
+                    </>,
                     when(x.time),
                     <Badge value={x.status} />,
-                    x.status === '待审核' && can('退费确认') && x.actor !== user.id && (
+                    x.status === '待审核' && review && x.actor !== user.id && (
                       <div className="row">
                         {['确认退费', '驳回'].map((n) => (
                           <button
@@ -741,7 +771,10 @@ function Desk({ w }: { w: Window }) {
           </section>
         )}
         {r && mode === 'dashboard' && (
-          <Dashboard r={r} find={can('门诊收费') ? (n) => next('门诊收费', n) : undefined} />
+          <Dashboard
+            r={r}
+            find={primary && can('门诊收费') ? (n) => next('门诊收费', n) : undefined}
+          />
         )}
         {r && mode === 'closing' && <Reconcile r={r} act={act} windowName={w.name} />}
         {r && ['history', 'tickets'].includes(mode) && (
@@ -763,6 +796,7 @@ function Desk({ w }: { w: Window }) {
               list={r.payments ?? []}
               act={act}
               tickets={mode === 'tickets'}
+              canPrint={access !== 'offline'}
               hospital={data.hospital.医院名称}
             />
           </section>
@@ -777,21 +811,65 @@ function Desk({ w }: { w: Window }) {
     </div>
   )
 }
+function WindowDesk({ w }: { w: Window }) {
+  const { data, page } = useHospital()
+  const controlled = w.scheduleEnabled
+  const allowed = data.windowPermissions?.includes('上下班签到')
+  const duty = useWindowDuty(controlled && allowed ? w.id : undefined)
+  const { row } = duty
+  const access: Access = !controlled
+    ? 'legacy'
+    : row?.status === 'IN_PROGRESS' && row.duty === 'ON_DUTY' && row.label === '在岗'
+      ? row.position
+      : 'offline'
+  const blocked =
+    ['患者管理', '挂号管理', '门诊收费'].includes(page) &&
+    (access === 'offline' || access === 'REVIEW')
+  const checking = controlled && allowed && !duty.value && !duty.error
+  return (
+    <>
+      {controlled &&
+        (allowed ? (
+          <DutyBar {...duty} />
+        ) : (
+          <p className="summary">当前窗口已启用排班控制，请联系管理员核对上下班签到权限。</p>
+        ))}
+      {checking ? null : blocked ? (
+        <section className="panel">
+          <h2>当前无法办理{page}</h2>
+          <p className="summary">
+            {access === 'REVIEW'
+              ? '当前为复核岗，不能办理主岗业务。请进入「退费管理」处理授权范围内的待审核申请。'
+              : '请核对窗口、班次并签到或返岗。离岗期间仍可查询本人历史记录和核对日结。'}
+          </p>
+        </section>
+      ) : (
+        <>
+          {page === '退费管理' && access === 'offline' && (
+            <p className="summary">离岗期间仅可查询本人经办的申请和复核记录。</p>
+          )}
+          {page === '退费管理' && access === 'REVIEW' && !data.permissions.includes('退费确认') && (
+            <p className="summary">本班为复核岗，请联系管理员核对退费确认权限。</p>
+          )}
+          <Desk
+            key={[w.id, page, access, row?.id, page === '收费工作台' && duty.value?.today].join(
+              ':',
+            )}
+            w={w}
+            access={access}
+          />
+        </>
+      )}
+    </>
+  )
+}
 export default function Cashier() {
   const { data, page, user, deptName } = useHospital()
-  const [windows, set] = useState<Window[]>(),
-    [chosen, select] = useState(''),
-    [error, fail] = useState('')
+  const { value: windows, error } = useQuery<Window[]>('/cashier/windows', 0, 30000)
+  const [chosen, select] = useState('')
   const key = 'hos.window.' + user.id + '.' + user.dept
   useEffect(() => {
-    const abort = new AbortController()
     select(sessionStorage.getItem(key) ?? '')
-    void request<Window[]>('/cashier/windows', data, 'GET', undefined, abort.signal)
-      .then(set)
-      .catch((e) => {
-        if (!abort.signal.aborted) fail(e.message)
-      })
-    return () => abort.abort()
   }, [data, key])
   const w = windows?.find((x) => x.id === chosen) ?? windows?.[0]
   const waiting = !page || !!error || (!!windows && !w)
@@ -817,7 +895,7 @@ export default function Cashier() {
             >
               {windows?.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.name}
+                  {[x.code, x.name, x.location, x.serviceHours].filter(Boolean).join(' · ')}
                 </option>
               ))}
             </select>
@@ -827,7 +905,7 @@ export default function Cashier() {
         {page || '收费服务'}
       </Title>
       {w && page ? (
-        <Desk key={w.id + page} w={w} />
+        <WindowDesk w={w} key={w.id} />
       ) : waiting ? (
         <section className="panel">
           <h2>

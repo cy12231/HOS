@@ -145,6 +145,8 @@ export type Data = {
   settings: { 每页条数: string; 会话超时: string; 系统公告: string }
   denied: Partial<Record<Role, string[]>>
   policyVersions: Record<Role, number>
+  windowPolicyOptions?: Partial<Record<Role, string[]>>
+  windowPermissions?: string[]
   version: number
   csrf: string
   hospitalId: string
@@ -163,6 +165,7 @@ export type Workspace = {
   user: User
   page: string
   scheduleDept?: string
+  reviewDay?: string
   scheduleStaff?: string
   staff: User[]
   deptName: (id: string) => string

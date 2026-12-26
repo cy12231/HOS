@@ -1,5 +1,5 @@
 import { useList } from './api'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { passwordRange } from '../../../../packages/contracts/password.cjs'
 import {
   Building2,
@@ -27,15 +27,8 @@ import { menus, roles, useHospital, type Role, type User, type Department as Dep
 import { Schedule } from './department'
 import { Assignments } from './assignments'
 
-import {
-  Action,
-  PricePage,
-  Config,
-  OverviewStrip,
-  WindowPage,
-  Registry,
-  FinancePage,
-} from './outpatient'
+import { Action, PricePage, Config, OverviewStrip, Registry, FinancePage } from './outpatient'
+import { WindowPage } from './windows'
 import Slots from './slots'
 function Personnel() {
   const { data, page, save, deptName, allowed, go } = useHospital()
@@ -403,35 +396,44 @@ function Permissions() {
           )}
         </p>
       )}
-      {menus[role].map((name, i) => {
+      {[...menus[role], ...(data.windowPolicyOptions?.[role] ?? [])].map((name, i) => {
         const needsLookup =
           role === '收费员' &&
           denied.includes('患者查档') &&
           ['新增患者', '账号激活'].includes(name)
         const fixed = (!i && role !== '收费员') || name === '角色权限'
         return (
-          <label className="check-row" key={name}>
-            {name}
-            <span>
-              {fixed ? '基础权限' : needsLookup ? '需先启用患者查档' : ''}
-              <input
-                type="checkbox"
-                disabled={fixed || needsLookup}
-                checked={!needsLookup && !denied.includes(name)}
-                onChange={(e) => {
-                  const next = e.target.checked
-                    ? denied.filter((p) => p !== name)
-                    : [...denied, name]
-                  void save(
-                    '/roles/' + role + '/permissions',
-                    'PUT',
-                    { denied: next, expectedVersion: data.policyVersions[role] },
-                    role + '页面权限已更新',
-                  ).catch((e) => notify(e.message))
-                }}
-              />
-            </span>
-          </label>
+          <Fragment key={name}>
+            {i === menus[role].length && <h2>收费窗口排班权限</h2>}
+            {name === '窗口运营统计' && (
+              <p className="summary">
+                窗口运营统计与窗口异常监管均需同时启用财务监管、在岗监管和交接班记录。
+                确认缺勤另需发布排班权限，处理异常交接另需异常交班审批权限。
+              </p>
+            )}
+            <label className="check-row">
+              {name}
+              <span>
+                {fixed ? '基础权限' : needsLookup ? '需先启用患者查档' : ''}
+                <input
+                  type="checkbox"
+                  disabled={fixed || needsLookup}
+                  checked={!needsLookup && !denied.includes(name)}
+                  onChange={(e) => {
+                    const next = e.target.checked
+                      ? denied.filter((p) => p !== name)
+                      : [...denied, name]
+                    void save(
+                      '/roles/' + role + '/permissions',
+                      'PUT',
+                      { denied: next, expectedVersion: data.policyVersions[role] },
+                      role + '权限已更新',
+                    ).catch((e) => notify(e.message))
+                  }}
+                />
+              </span>
+            </label>
+          </Fragment>
         )
       })}
     </section>
@@ -597,10 +599,10 @@ function Settings() {
 }
 
 export default function Admin() {
-  const { page, data, allowed, go, scheduleDept, scheduleStaff } = useHospital()
+  const { page, data, allowed, go, scheduleDept, scheduleStaff, reviewDay } = useHospital()
   if (page === '收费项目') return <PricePage />
   if (page === '收费窗口') return <WindowPage />
-  if (page === '财务监管') return <FinancePage />
+  if (page === '财务监管') return <FinancePage key={reviewDay} />
   if (page === '患者管理') return <Registry />
   if (page === '用户管理') return <Personnel />
   if (page === '科室管理') return <Departments />

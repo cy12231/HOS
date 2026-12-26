@@ -2,6 +2,7 @@ import { maskedName } from './privacy'
 import { check, changed, fields, flag, found, str, valid, ver, date, type Context } from './access'
 import { localDay } from './database'
 import { interval } from './roster'
+import { clearClaim } from './window-billing'
 
 export type Body = Record<string, unknown>
 export const uid = (v: unknown) => {
@@ -73,56 +74,6 @@ export async function catalog(c: Context, shared: import('./shared-state').Share
   return c.tx.chargeItem.findMany({
     include: { history: { orderBy: { version: 'desc' } } },
     orderBy: { code: 'asc' },
-  })
-}
-export async function windows(c: Context) {
-  const list = await c.tx.cashWindow.findMany({
-    include: {
-      department: { select: { code: true } },
-      staff: { select: { login: true, name: true } },
-    },
-    orderBy: { name: 'asc' },
-  })
-  const staff = await c.tx.membership.findMany({
-    where: { ...valid(), user: { active: true, role: 'CASHIER' } },
-    select: {
-      department: { select: { code: true } },
-      user: { select: { login: true, name: true } },
-    },
-  })
-  return { list, staff }
-}
-export async function setWindow(c: Context, b: Body) {
-  fields(b, 'id', 'name', 'active', 'staff', 'dept', 'expectedVersion')
-  const d = found(await c.tx.department.findFirst({ where: { code: str(b.dept), active: true } }))
-  const logins = b.staff
-  const active = flag(b.active)
-  check(Array.isArray(logins) && logins.every((i) => typeof i === 'string'))
-  check(
-    !active || logins.length > 0,
-    400,
-    '启用窗口前请至少勾选一名本科室收费员，暂不授权可先保存为停用',
-  )
-  const users = await c.tx.user.findMany({
-    where: {
-      active: true,
-      login: { in: logins },
-      role: 'CASHIER',
-      members: { some: { ...valid(), departmentId: d.id } },
-    },
-    select: { id: true },
-  })
-  check(users.length === logins.length, 409, '请核对收费员的任职科室及账号状态')
-  const data = { name: str(b.name, 50), active, departmentId: d.id }
-  if (!b.id)
-    return c.tx.cashWindow.create({
-      data: { ...data, staff: { connect: users } },
-      select: { id: true },
-    })
-  return c.tx.cashWindow.update({
-    where: { id: uid(b.id), version: ver(b.expectedVersion) },
-    data: { ...data, staff: { set: users }, version: { increment: 1 } },
-    select: { id: true },
   })
 }
 export async function registry(c: Context, b: Body) {
@@ -504,7 +455,7 @@ export async function cancelRegistration(
   }
   await c.tx.bill.updateMany({
     where: { registrationId: id, status: { in: ['待缴费', '免缴'] } },
-    data: { status: '已关闭' },
+    data: { status: '已关闭', ...clearClaim },
   })
   await c.tx.patientEvent.create({
     data: {

@@ -37,7 +37,14 @@ export async function seedOutpatient(db: PrismaClient) {
       }
       if (staff.length)
         await tx.cashWindow.create({
-          data: { name: '门诊一号窗口', departmentId, staff: { connect: staff } },
+          data: {
+            name: '门诊一号窗口',
+            code: 'CK-001',
+            location: '门诊一楼',
+            serviceHours: '08:00-17:00',
+            departmentId,
+            staff: { connect: staff },
+          },
         })
     }
     const phoneHash = fingerprint('手机', '13800001001')
@@ -136,7 +143,7 @@ export async function seedOutpatient(db: PrismaClient) {
     })
     const window = await tx.cashWindow.upsert({
       where: { name: '模拟收费窗口' },
-      create: { name: '模拟收费窗口', departmentId },
+      create: { name: '模拟收费窗口', code: 'CK-DEMO', departmentId },
       update: {},
     })
     const bill = await tx.bill.create({

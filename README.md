@@ -177,6 +177,22 @@ npm run deploy:verify
 - 访问 `https://localhost:9443/` 和 `https://localhost:9443/patient`。只有网关绑定本机端口。生产模式需按“患者邮箱与验证码登录”配置 QQ 邮箱或 Resend。生产短信通道尚未接入。支付、退费和票据仍为模拟业务。请勿录入真实患者信息。
 - `deploy:verify` 检查两个页面、就绪状态、匿名会话限制和接口文档关闭状态。`npm run deploy:stop` 停止本机预发布服务并保留数据。请使用部署脚本按顺序发布，不要直接启动全部维护容器。
 
+### 7.10 收费窗口升级与验收
+
+适用于本机已有版本登记和数据卷的 `hos-release`。在能访问 Docker Desktop 的 PowerShell 中进入项目根目录。升级会暂停服务，安排维护时段并预留冷备和隔离恢复卷的空间。不要同时执行其他部署或恢复命令。
+
+```powershell
+docker version --format '{{.Server.Version}}'
+npm run deploy:check
+npm run test:phase710
+npm run deploy:phase710
+```
+
+逐条执行，任一步失败即停止。前三步只检查环境和发布逻辑。最后一步先构建三个镜像，停写后生成签名冷备，使用隔离卷恢复旧版本并演练迁移。核对通过后再升级原库，对比业务数据、附件、账务和审计，并检查 HTTPS 页面、窗口入口及接口匿名访问限制。全部通过才更新版本登记。恢复项目会停止并保留隔离卷，请留存冷备编号和恢复项目名，按原库的访问要求保护副本。
+
+- 已发布后可用 `npm run deploy:phase710:verify` 单独复查网关。该命令不会发起挂号、收费、退费或签到。完整模拟业务使用 `npm run test:phase79` 在隔离库中验收。
+- 迁移正式库之前如演练失败，脚本尝试恢复原服务。正式迁移开始后若核对失败，保持停写，先查迁移状态和冷备编号。确认旧镜像与当前库兼容后，可用 `npm run deploy:rollback -- current` 启动最后登记版本。不要删除卷或重新初始化。
+
 ### 构建时出现 EOF
 
 如果在 `exporting layers` 或 `unpacking` 时出现 `error reading from server: EOF`，先查看 Docker Desktop 引擎状态。在可使用 Docker 的本机终端确认 `docker version --format '{{.Server.Version}}'` 返回版本号。若正在使用直连版，Docker 非正常退出后原有开发容器可能停止，可用 `docker compose start postgres redis minio` 恢复它们，待就绪再运行 `npm run deploy:local:verify`。容器版重新执行 `npm run deploy:up`，成功后运行 `npm run deploy:verify`。保留旧缓存和卷，无需清库。若反复断开，请记录失败的镜像名和当时的 Docker Desktop 后端日志，核对磁盘、内存与 WSL 服务状态。

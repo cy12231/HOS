@@ -1,7 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { passwordError, validPassword } from '../../../../../packages/contracts/password.cjs'
 import { type RoleCode } from '@prisma/client'
-import { check, changed, fields, flag, found, pages, str, valid, ver, type Context } from './access'
+import {
+  check,
+  changed,
+  fields,
+  flag,
+  found,
+  pages,
+  windowPermissions,
+  str,
+  valid,
+  ver,
+  type Context,
+} from './access'
 import { demo, hashPassword, localDay } from './database'
 import { pagination } from './queries'
 import { checkPending } from './assignments'
@@ -183,6 +195,12 @@ export async function workspace(c: Context) {
     settings: { 每页条数: String(h.pageSize), 会话超时: String(h.timeout), 系统公告: h.notice },
     denied: Object.fromEntries(policies.map((p) => [p.identity.displayName, p.denied])),
     policyVersions: Object.fromEntries(policies.map((p) => [p.identity.displayName, p.version])),
+    windowPolicyOptions: can('角色权限')
+      ? Object.fromEntries(
+          policies.map((p) => [p.identity.displayName, windowPermissions[p.role] ?? []]),
+        )
+      : undefined,
+    windowPermissions: (windowPermissions[role] ?? []).filter(can),
     permissions: pages[role]
       .filter(can)
       .filter((p) => !['新增患者', '账号激活'].includes(p) || can('患者查档'))
@@ -274,7 +292,9 @@ export async function permissions(c: Context, name: string, b: Body) {
   check(
     Array.isArray(denied) &&
       denied.every(
-        (p) => pages[code].slice(code === 'CASHIER' ? 0 : 1).includes(p) && p !== '角色权限',
+        (p) =>
+          (pages[code].slice(code === 'CASHIER' ? 0 : 1).includes(p) && p !== '角色权限') ||
+          windowPermissions[code]?.includes(p),
       ),
   )
   changed(
@@ -371,13 +391,22 @@ export async function account(c: Context, id: string | undefined, b: Body) {
       409,
       '仍有今天或以后的排班，请点击「查看分工」核对，再到「科室排班」调整。',
     )
-    if (
-      current.role === 'CASHIER' &&
-      (await tx.cashWindow.count({
+    if (current.role === 'CASHIER') {
+      const scheduled = await tx.cashWindowSchedule.findFirst({
+        where: {
+          cashierId: current.id,
+          departmentId: affected,
+          status: { in: ['DRAFT', 'PUBLISHED', 'IN_PROGRESS', 'EXCEPTION'] },
+        },
+        select: { window: { select: { name: true } } },
+      })
+      check(!scheduled, 409, '请先处理「' + scheduled?.window.name + '」未完成的窗口排班')
+      const linked = await tx.cashWindow.findFirst({
         where: { staff: { some: { id: current.id } }, departmentId: affected },
-      }))
-    )
-      check(false, 409, '请先解除关联收费窗口')
+        select: { name: true },
+      })
+      check(!linked, 409, '请先进入「收费窗口」，解除「' + linked?.name + '」的人员授权')
+    }
     if (
       role !== current.role ||
       !active ||

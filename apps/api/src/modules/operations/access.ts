@@ -73,6 +73,22 @@ export const pages: Record<RoleCode, string[]> = {
     '交接班',
   ],
 }
+// 功能授权独立于已上线的导航，禁止通过角色策略授予其他岗位的操作。
+export const windowPermissions: Partial<Record<RoleCode, string[]>> = {
+  SUPER_ADMIN: [
+    '收费窗口排班',
+    '班次设置',
+    '发布排班',
+    '在岗监管',
+    '调班审批',
+    '交接班记录',
+    '异常交班审批',
+    '窗口运营统计',
+    '窗口异常监管',
+  ],
+  DEPARTMENT_DIRECTOR: ['本科室窗口排班'],
+  CASHIER: ['我的排班', '上下班签到', '调班申请', '交接班管理', '班结'],
+}
 export { Problem, check } from './problem'
 export function databaseProblem(error: unknown) {
   const issue = error as { code?: string; errorCode?: string; name?: string }
@@ -350,7 +366,7 @@ export class Access {
           }
           const policy = await tx.policy.findUnique({ where: { role } })
           const can = (name: string) =>
-            pages[role].includes(name) &&
+            (pages[role].includes(name) || !!windowPermissions[role]?.includes(name)) &&
             Array.isArray(policy?.denied) &&
             !policy.denied.includes(name)
           check(!page || can(page), 403, '无权执行此操作')

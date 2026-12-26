@@ -71,7 +71,23 @@ export type Bill = {
   remaining: number[]
 }
 export type Flow = { amount: number; day: string; channel: string; kind: string }
+export type ReceiptShift = {
+  shiftName: string
+  position: 'PRIMARY' | 'REVIEW'
+  startAt: string
+  endAt: string
+}
+export const shiftText = (s: ReceiptShift) => {
+  const clock = (v: string) => new Date(Date.parse(v) + 28800000).toISOString().slice(11, 16)
+  return [
+    dayOf(s.startAt),
+    s.shiftName,
+    s.position === 'PRIMARY' ? '主岗' : '复核岗',
+    clock(s.startAt) + '–' + (dayOf(s.startAt) === dayOf(s.endAt) ? '' : '次日 ') + clock(s.endAt),
+  ].join(' · ')
+}
 export type Receipt = Flow & {
+  shift?: ReceiptShift
   id: string
   name: string
   patientNo: string
@@ -193,9 +209,7 @@ export function Trend({
               {pts.map((p) => (
                 <g key={p.j}>
                   <circle cx={p.x} cy={p.y} r="4">
-                    <title>
-                      {labels[p.j]} · {name} {p.v}
-                    </title>
+                    <title>{labels[p.j] + ' · ' + name + ' ' + p.v}</title>
                   </circle>
                   <text x={p.x} y={p.y + (i ? 15 : -9)} textAnchor="middle" fontSize="12">
                     {p.v}
@@ -651,6 +665,7 @@ export function Vouchers({
   list,
   act,
   tickets = false,
+  canPrint = true,
   hospital,
 }: {
   remote?: {
@@ -663,6 +678,7 @@ export function Vouchers({
   list: Receipt[]
   act: Act
   tickets?: boolean
+  canPrint?: boolean
   hospital: string
 }) {
   const [q, search] = useState(remote?.filters.keyword ?? ''),
@@ -743,6 +759,7 @@ export function Vouchers({
               <>
                 {when(x.time)}
                 <small>{x.actor}</small>
+                {x.shift && <small>{shiftText(x.shift)}</small>}
               </>,
               <Badge value={x.status} />,
               <button className="link" onClick={() => select(x.id)}>
@@ -773,12 +790,14 @@ export function Vouchers({
               {when(p.time)} · {p.window}
             </p>
           </section>
+          {p.shift && <p>经办班次 · {shiftText(p.shift)}</p>}
           {tickets && (
             <>
               <p>打印记录 {prints.map(when).join('、') || '尚未打印'}</p>
               <footer>
                 <button
                   className="primary"
+                  disabled={!canPrint}
                   onClick={async () => {
                     if (await act('print', { id: p.id })) {
                       window.print()
@@ -789,7 +808,7 @@ export function Vouchers({
                     }
                   }}
                 >
-                  {prints.length ? '补打' : '打印'}模拟凭证
+                  {canPrint ? (prints.length ? '补打' : '打印') + '模拟凭证' : '在岗后可打印'}
                 </button>
               </footer>
             </>

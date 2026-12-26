@@ -36,6 +36,23 @@ try {
   await db.portalSession.count()
   await db.refund.count()
   await db.printLog.count()
+  await db.cashWindow.findFirst({ select: { scheduleEnabled: true } })
+  await db.cashierShiftTemplate.count()
+  await db.cashWindowSchedule.count()
+  await db.cashierAttendance.findFirst({ select: { scheduleVersion: true } })
+  await db.cashierShiftRequest.count()
+  await db.cashierHandover.count()
+  await db.cashierShiftClosing.count()
+  const [shift] = await db.$queryRaw`
+    SELECT has_table_privilege(current_user,'cash_window_schedules','INSERT') AS schedule,
+      has_table_privilege(current_user,'cashier_attendance','UPDATE,DELETE,TRUNCATE')
+        OR has_table_privilege(current_user,'cashier_shift_closings','UPDATE,DELETE,TRUNCATE') AS rewrite,
+      (SELECT count(*)::int FROM pg_constraint WHERE conrelid='cash_window_schedules'::regclass
+        AND contype='x' AND conname IN ('cashier_no_overlap','window_primary_no_overlap')) AS exclusions`
+  assert.ok(
+    shift.schedule && !shift.rewrite && shift.exclusions === 2,
+    '窗口排班约束或班结权限异常',
+  )
   await db.recordVersion.count()
   await db.clinicalEntry.count()
   await db.orderExecution.count()

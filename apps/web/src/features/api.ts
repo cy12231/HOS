@@ -78,7 +78,7 @@ export async function loadWorkspace(signal: AbortSignal) {
   }
 }
 
-export function useQuery<T>(path: string, revision = 0) {
+export function useQuery<T>(path: string, revision = 0, refreshMs = 0) {
   const { data } = useHospital()
   const [state, set] = useState<{
     path: string
@@ -90,21 +90,31 @@ export function useQuery<T>(path: string, revision = 0) {
   useEffect(() => {
     if (!path) return
     const abort = new AbortController()
-    request<T>(path, data, 'GET', undefined, abort.signal)
-      .then((value) => {
-        if (!abort.signal.aborted) set({ value, path, source: data, revision })
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted)
-          set({
-            error: e instanceof ApiError ? e.message : '加载失败，请稍后重试',
-            path,
-            source: data,
-            revision,
-          })
-      })
-    return () => abort.abort()
-  }, [path, data, revision])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = () => {
+      void request<T>(path, data, 'GET', undefined, abort.signal)
+        .then((value) => {
+          if (!abort.signal.aborted) set({ value, path, source: data, revision })
+        })
+        .catch((e) => {
+          if (!abort.signal.aborted)
+            set({
+              error: e instanceof ApiError ? e.message : '加载失败，请稍后重试',
+              path,
+              source: data,
+              revision,
+            })
+        })
+        .finally(() => {
+          if (refreshMs && !abort.signal.aborted) timer = setTimeout(load, refreshMs)
+        })
+    }
+    load()
+    return () => {
+      clearTimeout(timer)
+      abort.abort()
+    }
+  }, [path, data, revision, refreshMs])
   return state?.path === path && state.source === data && state.revision === revision
     ? state
     : { value: undefined, error: undefined }

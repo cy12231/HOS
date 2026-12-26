@@ -1,0 +1,10 @@
+// 在同一进程逐套建库、启动接口、关闭服务。每套使用独立的空库和会话。
+import './window-schedule.test'
+import './window-management.test'
+import './window-calendar.test'
+import './window-attendance.test'
+import './window-billing.test'
+import './window-handover.test'
+import './window-request.test'
+import './window-operations.test'
+import './window-flow.test'

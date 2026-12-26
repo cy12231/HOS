@@ -31,6 +31,7 @@ import {
   Menu,
   Microscope,
   Monitor,
+  AlertTriangle,
   Network,
   PanelLeft,
   Pill,
@@ -53,6 +54,11 @@ import Doctor from '../features/doctor'
 import Cashier, { cashierMenus } from '../features/cashier'
 import { CreditCard, ReceiptText, Undo2 } from 'lucide-react'
 import Nursing from '../features/nursing'
+import WindowAttendance from '../features/window-attendance'
+import WindowHandover from '../features/window-handover'
+import WindowRequests from '../features/window-request'
+import WindowOperations from '../features/window-operations'
+import WindowCalendar from '../features/window-calendar'
 import MonitorPage from '../features/monitor'
 
 const icons: Record<string, LucideIcon> = {
@@ -66,6 +72,18 @@ const icons: Record<string, LucideIcon> = {
   患者管理: IdCard,
   收费项目: ClipboardList,
   收费窗口: Building2,
+  收费窗口排班: CalendarDays,
+  本科室窗口排班: CalendarDays,
+  我的排班: CalendarDays,
+  上下班签到: ClipboardCheck,
+  在岗监管: Monitor,
+  交接班记录: FileClock,
+  调班申请: CalendarDays,
+  调班审批: ClipboardCheck,
+  窗口运营统计: BarChart3,
+  窗口异常监管: AlertTriangle,
+  交接班管理: Users,
+  班结: ClipboardList,
   财务监管: BarChart3,
   门诊出诊: CalendarDays,
   号源管理: ClipboardCheck,
@@ -380,9 +398,58 @@ export default function Home() {
     user?.role === '超级管理员' && route.startsWith('科室排班/')
       ? route.slice('科室排班/'.length).split('/')
       : []
-  const requested = scheduleDept ? '科室排班' : route
-  const links =
+  const calendarName =
+    user?.role === '超级管理员'
+      ? '收费窗口排班'
+      : user?.role === '科室主任'
+        ? '本科室窗口排班'
+        : '我的排班'
+  const windowRoute =
+    user?.role === '超级管理员' && route.startsWith('收费窗口排班/') ? route.split('/') : undefined
+  const review =
+    user?.role === '超级管理员'
+      ? /^(财务监管|在岗监管|交接班记录)\/(20\d\d-\d\d-\d\d)$/.exec(route)
+      : null
+  const requested = scheduleDept ? '科室排班' : windowRoute ? calendarName : (review?.[1] ?? route)
+  const baseLinks =
     user?.role === '收费员' ? cashierMenus(data?.permissions ?? []) : (data?.permissions ?? [])
+  const links = [...baseLinks]
+  if (data?.windowPermissions?.includes(calendarName)) {
+    const index = links.indexOf(
+      user?.role === '超级管理员'
+        ? '收费窗口'
+        : user?.role === '科室主任'
+          ? '科室排班'
+          : '收费工作台',
+    )
+    links.splice(index < 0 ? links.length : index + 1, 0, calendarName)
+  }
+  const dutyName = user?.role === '超级管理员' ? '在岗监管' : '上下班签到'
+  if (data?.windowPermissions?.includes(dutyName)) {
+    const index = links.indexOf(calendarName)
+    links.splice(index < 0 ? Math.min(links.length, 1) : index + 1, 0, dutyName)
+  }
+  const requestPage = user?.role === '超级管理员' ? '调班审批' : '调班申请'
+  if (data?.windowPermissions?.includes(requestPage)) {
+    const index = links.indexOf(dutyName)
+    links.splice(index < 0 ? links.length : index + 1, 0, requestPage)
+  }
+  const settlementPages = (
+    user?.role === '超级管理员' ? ['交接班记录'] : ['交接班管理', '班结']
+  ).filter((name) => data?.windowPermissions?.includes(name))
+  const at = links.indexOf(user?.role === '超级管理员' ? dutyName : '日结对账')
+  links.splice(
+    at < 0 ? links.length : user?.role === '超级管理员' ? at + 1 : at,
+    0,
+    ...settlementPages,
+  )
+  const operationPages = ['窗口运营统计', '窗口异常监管'].filter(
+    (name) =>
+      data?.windowPermissions?.includes(name) &&
+      ['财务监管', '在岗监管', '交接班记录'].every((source) => links.includes(source)),
+  )
+  const financeIndex = links.indexOf('财务监管')
+  links.splice(financeIndex < 0 ? links.length : financeIndex, 0, ...operationPages)
   const page = links.includes(requested) ? requested : (links[0] ?? '')
   useEffect(() => {
     const update = () => {
@@ -497,6 +564,7 @@ export default function Home() {
         data,
         user,
         page,
+        reviewDay: review?.[2],
         scheduleDept,
         scheduleStaff,
         staff,
@@ -618,6 +686,20 @@ export default function Home() {
             )}
             {requested && requested !== '登录' && !links.includes(requested) ? (
               <p role="alert">无权访问该页面，请从导航中选择其他功能。</p>
+            ) : operationPages.includes(page) ? (
+              <WindowOperations />
+            ) : page === requestPage ? (
+              <WindowRequests />
+            ) : settlementPages.includes(page) ? (
+              <WindowHandover key={route} />
+            ) : page === dutyName ? (
+              <WindowAttendance key={[user.id, user.dept, route].join('/')} />
+            ) : page === calendarName ? (
+              <WindowCalendar
+                key={[user.id, user.dept, route].join('/')}
+                initialWindow={windowRoute?.[1]}
+                initialDay={windowRoute?.[2]}
+              />
             ) : page === '运行监控' ? (
               <MonitorPage />
             ) : (

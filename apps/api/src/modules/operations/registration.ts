@@ -6,12 +6,8 @@ import { cancelRegistration, uid, type Body } from './outpatient'
 import { checkInFor } from './queue'
 import { fingerprint } from './portal-key'
 
-export type Desk = { actor: string; windowId: string; windowName: string }
-export const online: Desk = {
-  actor: '线上自助',
-  windowId: '00000000-0000-4000-8000-000000000000',
-  windowName: '线上自助',
-}
+import { claimFor, online, type Desk } from './window-billing'
+export { online } from './window-billing'
 const time = (s: ClinicSlot, k: 'start' | 'end') => Date.parse(s.day + 'T' + s[k] + ':00+08:00')
 export async function arrive(tx: Tx, s: ClinicSlot, id: string, number: string) {
   const h = found(
@@ -173,7 +169,14 @@ export async function registrations(tx: Tx, patientId: string, upcoming = false)
     }
   })
 }
-export async function booking(tx: Tx, p: Patient, desk: Desk, action: string, b: Body) {
+export async function booking(
+  tx: Tx,
+  p: Patient,
+  desk: Desk,
+  action: string,
+  b: Body,
+  autoClaim = false,
+) {
   const patientId = p.id,
     actor = desk.actor
   if (action !== 'book') {
@@ -248,9 +251,7 @@ export async function booking(tx: Tx, p: Patient, desk: Desk, action: string, b:
       amount: s.fee,
       status: s.fee ? '待缴费' : '免缴',
       lines: [{ name: s.feeName, quantity: 1, price: s.fee, unit: '次' }],
-      ...(desk !== online && s.fee
-        ? { claimedBy: actor, claimedWindow: desk.windowId, claimedAt: new Date() }
-        : {}),
+      ...(desk !== online && s.fee && autoClaim ? await claimFor(tx, desk) : {}),
     },
   })
   if (desk !== online && !s.fee) await arrive(tx, s, r.id, r.number)

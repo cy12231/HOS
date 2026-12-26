@@ -3,26 +3,27 @@ import { check, fields, found, str, date, digest, type Tx } from './access'
 import { demo, localDay } from './database'
 import { uid, type Body } from './outpatient'
 import { serial } from './identifiers'
-import { arrive, online, type Desk } from './registration'
+import { arrive } from './registration'
+import {
+  claimFor,
+  clearClaim,
+  ensureOpen,
+  online,
+  scope,
+  shiftSelect,
+  type Desk,
+} from './window-billing'
 import { pagination } from './queries'
 import type { Bill, Prisma } from '@prisma/client'
 type Line = { name: string; price: number; quantity: number; unit: string }
 export const lines = (bill: Pick<Bill, 'lines'>) => bill.lines as Line[]
 const cutoff = () => new Date(Date.now() - 15 * 60000)
-const scope = (d: Desk) => ({ actor: d.actor, windowId: d.windowId })
 const claimed = (b: Bill, d: Desk) =>
   b.claimedBy === d.actor &&
   b.claimedWindow === d.windowId &&
+  b.claimScheduleId === (d.scheduleId ?? null) &&
   !!b.claimedAt &&
   b.claimedAt > cutoff()
-async function open(tx: Tx, d: Desk) {
-  if (d === online) return
-  check(
-    !(await tx.closing.findFirst({ where: { ...scope(d), day: localDay() } })),
-    409,
-    '今日已日结，请由其他授权人员办理',
-  )
-}
 export async function bills(tx: Tx, patientId: string, d: Desk) {
   const rows = await tx.bill.findMany({
     where: { patientId },
@@ -76,13 +77,9 @@ export async function collect(tx: Tx, patientId: string, d: Desk, action: string
       409,
       '请核对认领人或等待认领过期',
     )
-    if (action === 'claim') await open(tx, d)
     await tx.bill.update({
       where: { id: bill.id, status: '待缴费' },
-      data:
-        action === 'claim'
-          ? { claimedAt: new Date(), claimedBy: d.actor, claimedWindow: d.windowId }
-          : { claimedAt: null, claimedBy: null, claimedWindow: null },
+      data: action === 'claim' ? await claimFor(tx, d) : clearClaim,
     })
     return { id: bill.number }
   }
@@ -95,10 +92,13 @@ export async function collect(tx: Tx, patientId: string, d: Desk, action: string
     '请核对渠道和应收金额',
   )
   check(d === online || claimed(bill, d), 409, '请先认领该订单')
-  await open(tx, d)
+  await ensureOpen(tx, d)
   await tx.bill.update({
     where: { id: bill.id, status: '待缴费' },
-    data: { status: '已缴费', claimedBy: null, claimedAt: null, claimedWindow: null },
+    data: {
+      status: '已缴费',
+      ...clearClaim,
+    },
   })
   const ticket = serial('PJ')
   await tx.payment.create({
@@ -186,12 +186,24 @@ export async function requestRefund(tx: Tx, patientId: string, d: Desk, b: Body)
     check(bill.registration && pending.amount === amount, 409, '请核对退号申请与原挂号费')
     return tx.refund.update({
       where: { id: pending.id, status: '待核验' },
-      data: { ...scope(d), status: '待审核', reason: pending.reason + ' · ' + reason },
+      data: {
+        ...scope(d),
+        requestScheduleId: d.scheduleId ?? null,
+        status: '待审核',
+        reason: pending.reason + ' · ' + reason,
+      },
       select: { id: true },
     })
   }
   return tx.refund.create({
-    data: { ...scope(d), billId: bill.id, amount, quantities, reason },
+    data: {
+      ...scope(d),
+      requestScheduleId: d.scheduleId,
+      billId: bill.id,
+      amount,
+      quantities,
+      reason,
+    },
     select: { id: true },
   })
 }
@@ -213,11 +225,11 @@ export async function reviewRefund(tx: Tx, d: Desk, b: Body) {
     status = b.approve ? '已退款' : '已驳回'
   await tx.refund.update({
     where: { id: r.id, status: '待审核' },
-    data: { reviewer: d.actor, status, ticket },
+    data: { reviewer: d.actor, reviewScheduleId: d.scheduleId, status, ticket },
   })
   if (ticket) {
     const desk = pay.windowId === online.windowId ? online : d
-    await open(tx, desk)
+    await ensureOpen(tx, desk)
     await tx.payment.create({
       data: {
         ...desk,
@@ -297,6 +309,7 @@ export async function receipts(
     orderBy: [{ time: 'desc' }, { id: 'desc' }],
     include: {
       prints: { select: { time: true } },
+      schedule: typeof owner !== 'string' && shiftSelect,
       bill: {
         select: {
           number: true,
@@ -321,6 +334,7 @@ export async function receipts(
       day: p.day,
       actor: p.actor,
       window: p.windowName,
+      ...(typeof owner !== 'string' && p.schedule ? { shift: p.schedule } : {}),
       kind: p.kind,
       amount: p.amount,
       channel: p.channel,
@@ -356,7 +370,11 @@ export async function printReceipt(tx: Tx, owner: Owner, b: Body) {
     }),
   )
   await tx.printLog.create({
-    data: { paymentId: p.id, actor: typeof owner === 'string' ? '患者本人' : owner.actor },
+    data: {
+      paymentId: p.id,
+      actor: typeof owner === 'string' ? '患者本人' : owner.actor,
+      scheduleId: typeof owner === 'string' ? undefined : owner.scheduleId,
+    },
   })
   return { id: p.ticket, reprint: p._count.prints > 0 }
 }
@@ -365,6 +383,7 @@ export async function pending(tx: Tx, d: Desk) {
     where: {
       claimedBy: d.actor,
       claimedWindow: d.windowId,
+      claimScheduleId: d.scheduleId,
       claimedAt: { gt: cutoff() },
       status: '待缴费',
       OR: [{ registrationId: null }, { registration: { expiresAt: { gt: new Date() } } }],

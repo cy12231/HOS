@@ -18,6 +18,15 @@ async function businessState() {
     'payment_events',
     'refund_requests',
     'daily_closings',
+    'cashier_windows',
+    '_CashWindowToUser',
+    'receipt_prints',
+    'cashier_shift_templates',
+    'cash_window_schedules',
+    'cashier_attendance',
+    'cashier_shift_requests',
+    'cashier_handovers',
+    'cashier_shift_closings',
     'report_attachments',
   ]) {
     const [row] = await db.$queryRawUnsafe(

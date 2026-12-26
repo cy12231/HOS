@@ -2,17 +2,18 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 设计版本 | V1.2 · 2026-12-16 |
-| 需求基线 | [HOS-PRD.md](./HOS-PRD.md) V1.2 |
+| 设计版本 | V1.3 · 2026-12-26 |
+| 需求基线 | [HOS-PRD.md](./HOS-PRD.md) V1.3 |
 | 项目根目录 | `E:\AIQuanZhan\HOS` |
 | 适用对象 | 前端、后端、数据库、测试和部署人员 |
-| 文档状态 | 患者端与收费员端已进入第四阶段联调。第 14 至 18 节定义身份、数据、接口、事务、升级与验收。 |
+| 文档状态 | 第 14 至 18 节保留两端基础设计。第 19 节补充收费窗口排班实现、联调与发布验收边界。 |
 
-### 第四阶段实现对照
+### 当前实现对照
 
 以下为当前接口，路径统一加 `/api/v1` 前缀。后文的目标模型仍用于差距核对。
 
 - 患者端使用 `/patient/auth/:mode`、`/patient/state` 与 `/patient/:action`。收费端使用 `/cashier/windows` 和 `/cashier/:action`。写操作以 POST 提交，窗口动作重验任职、窗口和岗位权限。
+- 收费窗口排班使用 `/outpatient/window-*` 查询及 `/outpatient/actions/:action` 写入。第 16.3 节列出窗口业务动作，第 19 节列出排班接口、实际表名和管控条件。
 - 建档、挂号、退号、报到、收款、申请及审核退费、确认日结使用 `Idempotency-Key`。复用 ClinicalReceipt，按主体、医院、窗口或科室、动作、提交标识生成摘要。参数经键排序后计算指纹。回执保存结果引用，原始患者资料与激活凭证不入回执。付款响应丢失时，同请求体和原标识 POST 到所属端的 `paymentResult` 查询已提交回执。没有回执返回 409，不触发补扣款。当前模拟收款为本地事务，尚无独立的外部支付尝试流水。
 - 医生 GET `/outpatient/catalog` 获取可用价目，POST `/outpatient/consultations` 按就诊号查询。POST `/outpatient/actions/consultation` 提交 number、item（项目编码与价格版本以冒号分隔）、quantity。撤销用 `cancelConsultation`，提交 number、id、reason。诊疗项目记录在 consultation_charges，billing_orders.consultationId 唯一关联，lines 固化价格和版本。
 - 迁移 006 补充诊疗出账、到期索引、billing_orders.verifiedReturn 模拟核验依据及 daily_closings.snapshot 日结快照。已执行项目按核验上限扣除待审核与已退数量。历史日结无快照时沿用原流水展示。迁移 007 扩展检查进度及模拟已取药状态约束。
@@ -25,7 +26,7 @@ HOS 采用 TypeScript 单仓库、前后端分离和 NestJS 模块化单体。�
 1. **人员授权**。超级管理员创建账号并分配角色和科室。科室主任维护本科室人员和排班，查看本科室患者与运营数据。授权变化后，旧页面发出的请求也必须重新通过校验。
 2. **诊疗与护理**。医生在授权范围内接诊，维护病历、诊断、医嘱、检查检验申请与处方。护士查看护理所需信息，登记执行结果、护理记录和交接事项。通过就诊编号和医嘱编号可以追溯两端操作。
 3. **就医服务**。患者可自助注册建档，也可凭激活凭证关联旧档案。线上与窗口共享门诊出诊、挂号、候诊、就诊、检查、处方和费用结果。
-4. **收费与交班**。收费员按窗口办理挂号、收退款、模拟票据与个人日结。患者在线模拟缴费。两端使用同一账单和支付结果。
+4. **收费与交班**　窗口授权与排班管控分开配置。主岗办理业务，复核岗确认退费。班结与交接按班次，日结按收费员、窗口和营业日。患者自助缴费共享账单，独立核算。
 
 保留四种原职工角色，增加收费员。患者使用独立外部身份。首版不接入真实资金、正式电子票据、医保或生产短信服务。第 2 至 13 节描述系统总体设计，第 14 至 18 节列出本次增量。权限基线见 [需求文档第 4 节](./HOS-PRD.md)。
 
@@ -83,6 +84,7 @@ flowchart TD
 | `PatientSelf`、`Publications` | 首页、本人就诊、报告、处方、健康和消息 | 发布版本及本人范围 | P-03、P-04、P-07、P-08、P-10、M-08 |
 | `Outpatient`、`Queue` | 出诊、挂号、报到、叫号、接诊结束 | 同一时段共享容量和队列 | D-06、M-07、P-05、P-06、C-05 |
 | `Cashier`、`Billing`、`Settlement` | 窗口、价格、账单、收退费、凭证、统计及交班 | 来源唯一、逐动作授权、未决保护、账期锁 | A-08、C-04、C-06 至 C-11、P-09 |
+| 窗口排班与监管 | 班次、考勤、在岗校验、变更审批、交接班结及异常 | 排斥约束、版本更新、状态校验、回执及不可改写快照 | A-09 至 A-11、D-07、C-12 至 C-16 |
 | `Records`、`Diagnoses` | 病历版本、诊断记录 | 编辑时验证责任关系及版本 | M-03 |
 | `Orders` | 医生开具与变更医嘱，护士登记执行结果 | 分开授权、分表存储，统一处理状态冲突 | M-04、N-04 |
 | `ExaminationRequests`、`Prescriptions` | 检查检验申请、处方开具和查询 | 从就诊记录取得患者、科室和责任医生 | M-05、M-06 |
@@ -126,7 +128,7 @@ flowchart TD
 | 医生查询就诊历史 | 当前科室匹配，且该次就诊满足责任医生或有效诊疗授权条件 | 获授权的就诊及对应病历字段 |
 | 护士查看待执行事项 | 当前科室匹配、存在有效护理分工、医嘱处于可执行状态 | 核对患者和执行所需的字段 |
 | 收费员窗口查询 | 有效窗口所属医院、完整患者号或规范化证件摘要 | 仅脱敏核对信息，不返回就诊及临床记录 |
-| 收费员办理与统计 | 同院、授权窗口、动作、本人经办或已核验单笔业务 | 费用摘要、授权任务或本人统计，不含临床正文 |
+| 收费员办理与统计 | 有效任职、授权窗口、动作权限及启用管控时的在岗岗位 | 费用摘要、指定任务、本人交易及班次，禁止临床正文 |
 | 患者查询本人 | 本院有效账号绑定的唯一患者标识及资源状态 | 本人资料、公开出诊、本人业务及有效发布版本 |
 | 管理员追溯操作 | 拥有全局日志查询权限，按时间、操作者和目标检索 | 操作摘要及关联编号，不返回病历正文 |
 
@@ -145,7 +147,7 @@ flowchart TD
 | `users`、`roles` | `users.login` 工号唯一，`users.role` 指向固定职工角色。职工停用保留历史责任关联 |
 | `role_policies` | 每角色一行，保存 `denied` 和 `version`，只可在权限上限内配置 |
 | `departments`、`user_departments` | 科室归属医院，任职按用户和科室组合唯一，校验 `active` 和版本 |
-| `sessions` | 职工上下文及版本，收费员关联窗口。患者会话见第 14.2 节 |
+| `sessions` | 职工会话和科室上下文。窗口由请求选择并逐次校验。患者会话见第 14.2 节 |
 
 ### 5.2 核心业务关系
 
@@ -307,7 +309,7 @@ sequenceDiagram
 | 系统管理 | 医院、科室、科室排班、账号、授权、参数、审计、运行监控 | 五个职工角色固定展示。管理员从科室列表或编辑弹窗进入排班时，自动选中对应科室 |
 | 科室管理 | 人员、排班、科室患者、业务进度、运营统计 | 当前科室持续可见，统计与明细带相同筛选条件 |
 | 医生工作台 | 接诊、历史就诊、病历、诊断、医嘱、申请、处方 | 持续显示当前患者和就诊标识，切换前处理未提交内容 |
-| 收费员工作台 | 患者、挂号、收费、记录、退费、票据、日结和设置 | 仅按本人、授权窗口和业务核验展现。全部导航见第 16.5 节 |
+| 收费员工作台 | 基础业务、个人排班、考勤、申请、交接、班结和设置 | 按本人、授权窗口和业务状态展示。导航及条件见第 16.5、19.1 节 |
 | 患者工作台 | 就医、预约、挂号、就诊、报告、处方、缴费、健康和设置 | 仅限本人，不显示职工菜单或科室切换 |
 | 护士工作台 | 待执行医嘱、护理任务、体征、患者状态、护理记录、交接班 | 医嘱正文只读，执行登记与护理编辑分别授权 |
 
@@ -364,7 +366,7 @@ Compose 规划 `gateway`、`web`、`api`、`postgres`、`redis`、`minio` 服务
 | AC-13 | 审计集成 | 原医嘱编号关联开具和执行事件，模拟事务失败后仍可查拒绝原因，运行账号无法改删审计 |
 | AC-14 | 浏览器 | 六种业务身份的菜单、状态、表单校验、失败提示与弹窗均为简体中文 |
 
-AC-15 至 AC-44 对应的数据库、接口和页面测试见第 18.3 节。
+AC-15 至 AC-44 的测试见第 18.3 节。收费窗口排班 AC-45 至 AC-60 见第 19.7 节。
 
 ## 11. 开发交付顺序
 
@@ -377,7 +379,8 @@ AC-15 至 AC-44 对应的数据库、接口和页面测试见第 18.3 节。
 | 三 | 会话与权限、组织人员、排班、患者档案、文件与基础审计 | 验证六种身份授权、科室隔离与基础业务联调 |
 | 四 | 医生接诊与病历、医嘱、检查检验、处方、护理任务与记录、医嘱执行和交班 | 验证版本、并发、重放、事务、逐次授权及审计 |
 | 五 | 缓存、统计、可视化、脱敏、监控、安全和性能优化 | 完成统计一致性、敏感数据保护和性能验证 |
-| 六 | 联调、运行监控、备份恢复和发布 | 完成 44 项验收、中文界面核查、升级与恢复演练 |
+| 六 | 联调、运行监控、备份恢复和发布 | 核对原 AC-01 至 AC-44、中文界面、升级与恢复演练 |
+| 七 | 收费窗口排班、在岗、交接、审批和监管 | 增补 AC-45 至 AC-60，共 60 项验收要求 |
 
 第四阶段落库采用 `encounters` 保存接诊状态和病历版本号，`record_versions` 追加门诊记录与诊断，`clinical_entries` 按类型保存医嘱、申请、处方、护理任务、体征、状态、护理记录、异常及交接。`prescription_items` 保存药品明细，`order_executions` 以医嘱标识保证单次执行，`clinical_receipts` 保存幂等摘要与最小回执。护理交接和未完成任务转移在同一事务中完成。
 
@@ -400,7 +403,7 @@ AC-15 至 AC-44 对应的数据库、接口和页面测试见第 18.3 节。
 - 凭据与日志处理参考 [OWASP 密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) 和 [OWASP 日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。
 - 数据完整性与并发控制参考 [PostgreSQL 约束](https://www.postgresql.org/docs/current/ddl-constraints.html)、[PostgreSQL 显式锁](https://www.postgresql.org/docs/current/explicit-locking.html) 和 [Prisma 事务](https://www.prisma.io/docs/orm/prisma-client/queries/transactions)。
 
-## 14. V1.2 身份、窗口与院内建档
+## 14. 身份、窗口与院内建档
 
 本节至第 18 节是 [需求文档](./HOS-PRD.md) 第 3.5 至 3.7 节和第 6.3 至 6.12 节的目标设计。当前代码基线为原四种职工角色及第四阶段诊疗模型。V1.1 的两端方案尚未落库，不假定已有患者登录账号或收费数据。以下名称为拟议契约，不能据此认定接口、迁移、测试已经完成。
 
@@ -424,15 +427,15 @@ AC-15 至 AC-44 对应的数据库、接口和页面测试见第 18.3 节。
 | 对象 | 新增字段或调整 | 数据约束与兼容策略 |
 | --- | --- | --- |
 | `RoleCode`、`roles`、`role_policies` | 只增加 `CASHIER`／收费员 | 扩展 `roles_fixed_identity`，新增一条策略，保留四种原职工角色和既有拒绝项 |
-| `users`、`user_departments`、`sessions` | 复用工号及有效任职，职工会话新增可空窗口外键 | 沿用 4 至 10 位数字工号，患者禁止进入职工表 |
+| `users`、`user_departments`、`sessions` | 复用工号及有效任职，窗口业务逐次校验 `windowId` | 沿用 4 至 10 位数字工号，患者禁止进入职工表 |
 | `patients` 基础列 | 保留 `id, hospitalId, number, name, sex, age`，新增 `birthDate DateTime? @db.Date`、`version Int @default(1)` | 继续使用 `UNIQUE(hospitalId, number)`。新号用安全随机数生成 P 加 10 位数字，院内碰撞重试，禁止用总行数发号。保留旧 P1001 等号码 |
 | `patients` 身份与联系 | 新增可空 `documentType, documentCipher, documentHash, phoneCipher, keyVersion`，密文和摘要为二进制 | `UNIQUE(hospitalId, documentType, documentHash)`，旧档允许空值。姓名、电话不唯一。建立 `(hospitalId, name, sex, birthDate)` 索引用于同名提醒 |
 | `patients` 建档来源 | 新增 `source`、可空 `createdById → users.id`、`createdDepartmentId → departments.id`、`createdWindowId → cashier_windows.id`、`createdAt`、`reviewReason` | 旧档标 `LEGACY`，未知来源信息留空。新档标 `COUNTER`，数据库检查出生日期、证件三项、密钥版本、创建人、窗口和时间均非空。写入时核对窗口所属医院 |
 | 新表 `patient_accounts` | `id, hospitalId, patientId UNIQUE, mobileHash, mobileCipher, keyVersion, passwordHash, active, boundAt, version` | 院内登录手机号摘要唯一，复合外键保证账号与档案同院。停用保留绑定，无职工外键。联系方式与登录手机分开 |
 | 新表 `patient_sessions` | `tokenDigest PK, accountId, version, csrfDigest, expiresAt, revokedAt` | 按账号和到期时间索引。与职工会话分开存储，撤销即时生效 |
 | 新表 `patient_challenges` | `id, hospitalId, purpose, mobileHash, accountId?, codeDigest, expiresAt, attempts, usedAt` | 注册、重置、换旧号、换新号分别校验用途。验证码摘要使用独立密钥，次数和消费原子更新 |
-| 新表 `cashier_windows` | `id, departmentId, code, name, active, version` | 科室内窗口编码唯一，由科室确定医院。停用前处理未决交易及交班 |
-| 新表 `cashier_assignments` | `userId, windowId, departmentId, actions, active, version` | 人员与窗口联合唯一，分别以复合外键约束任职和窗口归属。动作取窗口授权与角色上限、当前策略的交集 |
+| `cashier_windows` | `id, departmentId, code, name, active, version` 及第 19.2 节扩展字段 | 名称与编号各自全局唯一，停用前核对班次、申请、交接及账务 |
+| `_CashWindowToUser` | Prisma 的 `CashWindow.staff` 隐式多对多关系 | 保存授权人员，动作由角色策略校验。排班不能替代窗口授权 |
 | 新表 `patient_activations` | `patientId PK → patients.id, tokenDigest UNIQUE, issuedById, departmentId, windowId, issuedAt, expiresAt, usedAt` | 每档仅保留最近一份凭证摘要，补发原子替换。签发人、窗口为对应外键。历次操作写审计，过期或已使用的凭证不可激活 |
 | 新表 `patient_registration_receipts` | `actorId, windowId, action, key, fingerprint, patientId, createdAt` | 前四列联合唯一，引用操作者、任职窗口和档案。仅存带密钥的请求指纹及目标编号，不存表单、密码或可重放的激活凭证 |
 | `audit_logs` | 保留现有字段，补充 `actorType, requestId, windowId?` 及索引 | 职工保留角色，患者和系统事件的 `role` 为空，`actor` 使用内部标识，禁止存完整证件、电话、凭证及医疗正文 |
@@ -444,9 +447,9 @@ AC-15 至 AC-44 对应的数据库、接口和页面测试见第 18.3 节。
 
 ### 14.3 会话和权限校验
 
-- **职工入口**。沿用 `Access.login`、`Access.run`、职工 Cookie 和 `GET /me`。收费员仅返回本人、有效窗口、必要权限与上下文版本。新增 `sessions.windowId`。选窗时同步确定 `departmentId` 并递增版本，通用切科接口禁止收费员绕过选窗。请求携带 `X-Context-Version`，写入检查来源与 `X-CSRF-Token`。
+- **职工入口**　沿用 `Access.login`、`Access.run`、职工 Cookie 和 `GET /me`。收费员按当前任职科室调用 `GET /cashier/windows`，办理时提交 `windowId`。服务端按会话、人员和科室核对归属，不信任前端缓存的窗口、岗位或班次。
 - **患者入口**。根据可信站点配置确定医院。使用独立 Cookie、会话表和患者守卫。患者请求从当前会话连接有效账号及唯一档案，生成 `{hospitalId, patientId, accountId}`，拒绝客户端指定患者范围。写操作同样检查来源、防伪令牌和版本。两类 Cookie 同时存在时仅解析该路由要求的身份，失效时禁止降级使用另一个身份。公开认证接口使用来源检查、匿名挑战和限速。
-- **窗口授权**。收费员须同时满足职工有效、角色正确、任职有效、窗口启用、窗口操作授权和业务对象同院。查档是建档和发凭证的前置条件，`registry.issue` 默认禁用。收款、退费申请、退费确认、打印、日结分别授权。退款复核检查申请人和处理人不同。关闭窗口后原会话不能继续办理。
+- **窗口授权**　收费员须具有有效任职、窗口授权和对应动作权限。新增患者和账号激活还需患者查档权限。管控窗口附加第 19.4 节在岗检查。退费申请人与复核人必须不同，窗口停用后原会话不可继续办理。
 - **策略**。沿用现有按中文页面名维护的拒绝项，扩充动作键白名单和中文标签。保存 `role_policies.denied` 时携带版本，保留未编辑的禁用项。职工角色权限页不编辑患者能力。管理员按患者号只能查询账号状态、启停和撤销会话，不能代设密码或改绑。
 - **隔离**。改造 `queries.scope` 和临床入口，显式允许主任、医生或护士的相应动作。收费员禁止直接访问旧患者、临床、排班维护、人员和科室报表接口。窗口仅使用专门的号源、费用及患者摘要查询。限制查档频率并逐次审计。任何角色不能通过编号、附件、计数和导出绕开范围过滤。
 
@@ -575,6 +578,8 @@ erDiagram
     BILLING_LINES ||--o{ REFUND_LINES : "原收费行"
 ```
 
+下表保留 V1.2 目标模型及扩展设想。当前模拟交易使用 `billing_orders`、`payment_events`、`refund_requests`、`receipt_prints` 和 `daily_closings`，具体班次关联见第 19.2 节。部署时不按目标模型另建支付或交班表。
+
 | 表 | 关键字段 | 约束及用途 |
 | --- | --- | --- |
 | `charge_items`、`charge_prices` | 项目编码、类别、名称、单位、规格、医院归属、版本、单价分、生效区间 | 本院编码唯一，同一项目生效区间不重叠。挂号、诊疗、检查、检验、药品、护理共六类，已引用价格禁止覆盖 |
@@ -599,7 +604,7 @@ erDiagram
 
 | 需求与入口 | 方法与路径 | 输入、结果和访问边界 |
 | --- | --- | --- |
-| A-08 窗口配置 | `GET/POST /cashier-windows`、`PATCH /cashier-windows/{id}`、`PUT /cashier-windows/{id}/assignments` | 科室、窗口编码与名称、人员、操作集合和版本。仅管理员，核对有效收费员任职 |
+| A-08 窗口配置 | `GET /outpatient/windows`、`POST /outpatient/actions/window` | 窗口资料与授权工号一并保存，排班控制通过 `windowControl` 单独切换 |
 | A-08 价格与公告 | `GET/POST /charge-items`、`POST /charge-items/{id}/prices`、`POST /hospital-notices` | 仅管理员。项目类别、单位、单价分和生效区间，或公告标题、正文和有效期。追加价格版本 |
 | D-06、A-08 出诊 | `GET/POST /departments/{dept}/outpatient-slots`、`PATCH /outpatient-slots/{id}`、`POST /outpatient-slots/{id}/publish`、`POST /outpatient-slots/{id}/suspend` | 仅本科主任或管理员。排班、起止、诊室、容量、价格版本。暂停需原因，返回受影响数量和处理进度。停诊逐单处理后关闭 |
 | D-06 公开信息 | `PUT /departments/{dept}/clinic-profile`、`PUT /departments/{dept}/shift-periods` | 科室简介、授权医生简介或班次区间。不得覆盖有有效出诊的班次边界 |
@@ -623,18 +628,18 @@ erDiagram
 
 ### 16.3 收费窗口
 
-以 `/cashier` 为前缀。除选窗外均要求有效窗口上下文。线下按单办理先通过本院精确查档或原单核验取得短时 `verificationId`，绑定会话、窗口版本、医院和患者。首次查档仅提供摘要，核对成功后才可使用办理接口。旧窗口核验不可复用。核验引用由服务端随机生成，仅存摘要及绑定范围，可在 `cashier_verifications` 中按会话与到期时间索引，换窗、退出或换人办理时立即失效。
+当前入口由 `cashier.controller.ts` 提供。使用 `GET /cashier/windows` 列出可用窗口，下表动作调用 `POST /cashier/:action`，请求体带 `windowId`。查档或按单查询只返回办理所需摘要。切换窗口须清空原查询结果，服务端重新核验。
 
-| 需求 | 方法与相对路径 | 输入与输出 |
+| 需求 | 动作 | 输入与输出 |
 | --- | --- | --- |
-| C-11、C-04 | `PUT /context`、`GET /dashboard` | 选窗提交窗口键及旧版本，响应新上下文。首页返回本人当前窗四卡、七日序列、渠道占比、待收摘要 |
-| C-01、C-05、C-06 | `POST /verify` | 完整患者号、挂号编号、就诊号或收费单号择一，核对证件类型及号码。返回脱敏摘要、短时核验引用和期限，无证件旧档转人工 |
-| C-05 挂号 | `POST /registrations/search`、`POST /registrations`、`POST /registrations/{id}/check-in`、`POST /registrations/{id}/cancel` | 核验引用，新增时传时段和价格版本，取消传原因。核对医生退号确认，复用患者端同一服务和状态机 |
-| C-06 门诊收费 | `POST /bills/search`、`POST /bills/{id}/claim`、`POST /bills/{id}/release`、`POST /bills/{id}/payments` | 查询本人待收或凭核验查对应患者订单，认领或释放订单。收款提交渠道、核验引用和订单版本。只返回计费必要字段 |
-| C-07 收费记录 | `POST /payments/search`、`GET /payments/{id}` | 日期、单号、患者号、渠道及状态筛选本人窗口记录。其他经办人或线上记录仅凭核验通过按单办理接口返回最小摘要 |
-| C-08 退费 | `POST /refunds`、`GET /refunds`、`GET /refunds/{id}`、`POST /refunds/{id}/confirm`、`POST /refunds/{id}/reject`、`POST /refunds/{id}/retry` | 申请传原支付、核验引用、原行和数量、原因，审批传版本与意见。按本人经办或本窗口授权待审任务查询。拒绝释放冻结，重试先查原尝试 |
-| C-09 票据 | `POST /receipts/search`、`GET /receipts/{id}`、`POST /receipts/{id}/print`、`GET /receipts/{id}/prints` | 本人经办或有核验的按单办理。补打必填原因，返回原票号、模拟标志、打印序号和授权版式 |
-| C-10 日结 | `POST /closings/preview`、`POST /closings/{id}/confirm`、`GET /closings`、`GET /closings/{id}/print` | 营业日、实点现金分、预览版本，返回收款、退款、净额、渠道明细、未决数及差额。历史及打印限本人当前窗口 |
+| C-11、C-04 | `dashboard` | 选窗后返回本人当前窗口汇总、支付记录、当前班次及符合条件的待收清单 |
+| C-01 至 C-03 | `lookup, duplicate, create, activate` | 精确查询、查重、建档和签发凭证，按原权限和岗位分别校验 |
+| C-05 挂号 | `schedule, book, checkin, cancel` | 查询时段和挂号，办理预约、报到和取消。自动认领记录班次 |
+| C-06 门诊收费 | `orders, claim, release, pay, paymentResult` | 查询、认领、释放、收款和原支付回执查询。支付结果核对不再次扣款 |
+| C-07 收费记录 | `history` | 仅本人当前窗口经办记录 |
+| C-08 退费 | `eligible, refund, refunds, review` | 可退查询、申请、列表和复核。申请、复核分别记录班次 |
+| C-09 票据 | `tickets, print` | 本人当前窗口查询和打印，补打沿用原票号 |
+| C-10 日结 | `closing, close` | 取预览及历史，提交 `day, cash, stamp`。班结使用独立的 `shiftSettle` |
 
 ### 16.4 医护联动与测试事件
 
@@ -649,7 +654,7 @@ erDiagram
 
 ### 16.5 前后端交互
 
-在 `apps/web/src/app/page.tsx` 的现有页面映射及 `apps/web/src/features/model.ts` 的导航配置中使用身份域区分工作区。职工角色类型只扩展收费员。患者工作区独立声明页面集合。复用 `features/ui.tsx`、`workspace.css`、`api.ts`，扩充 `Screen`、哈希导航、快捷跳转和权限拦截。URL 只保存页面标识，查询缓存按身份域、账号、医院、窗口和上下文版本隔离。
+在 `apps/web/src/app/page.tsx` 的现有页面映射及 `apps/web/src/features/model.ts` 的导航配置中使用身份域区分工作区。职工角色类型只扩展收费员。患者工作区独立声明页面集合。复用 `features/ui.tsx`、`workspace.css`、`api.ts`，扩充 `Screen`、哈希导航、快捷跳转和权限拦截。URL 只保存页面标识及授权后解析的窗口、日期等定位参数，查询缓存按身份域、账号、医院、窗口和上下文版本隔离。
 
 | 导航顺序 | 患者页面与 Lucide 图标 | 收费员页面与 Lucide 图标 |
 | --- | --- | --- |
@@ -661,9 +666,10 @@ erDiagram
 | 6 | 我的处方 · `Pill` | 退费管理 · `Undo2` |
 | 7 | 门诊缴费 · `CreditCard` | 票据管理 · `FileText` |
 | 8 | 健康档案 · `HeartPulse` | 日结对账 · `ChartColumn` |
+| 扩展 | — | 我的排班 · `CalendarDays`、上下班签到 · `ClipboardCheck`、调班申请 · `CalendarDays`、交接班管理 · `Users`、班结 · `ClipboardList` |
 | 底部 | 个人设置 · `Settings` | 个人设置 · `Settings` |
 
-1. 登录页切换「医护人员登录」「患者登录」时清空原密码、错误与挑战信息。按入口加载对应会话，失效时返回对应标签。收费员如有多个窗口须选窗后取数。
+1. 登录页切换「职工登录」「患者登录」时清空原密码、错误与挑战信息。按入口加载对应会话，失效时返回对应标签。收费员如有多个窗口须选窗后取数。
 2. 查档或新增时按第 14 节校验。身份字段变化清空查重结果。成功回执可转入核验、继续挂号或清空办理下一人。关闭页面清理证件与一次性凭证。
 3. 预约逐级加载科室、医生、日期与时段。上游选项变化清空下游，忽略过期响应。提交后刷新余号、我的挂号、费用及首页。候诊页仅在前台轮询，离开、退出、接诊后停止。
 4. 支付前展示服务端金额和模拟提示。确认后按钮锁定，超时查原单，成功后刷新挂号、待收、票据、退费、处方和首页。切窗或退出销毁轮询及旧表单。日结预览版本过期时要求重新核对。
@@ -708,7 +714,7 @@ flowchart TD
 - **申请**。按原支付锁定所有选中行，核对明细归属及正整数数量。可申请数量为原数量减成功退款数量再减已冻结数量。行金额按锁定单价计算，所有行及成功与处理中累计金额不能超过原实收。申请即冻结对应份数，临床执行与发药在同一来源锁下检查冻结。
 - **核验**。状态从待核验转待确认。已履约行必须有对应业务方允许退回的依据和数量。自动退号申请以系统为申请主体，按原窗口或医院指定线上退费受理窗口分派。仅授予该笔任务的最小视图。审批人不能是申请人。被拒或终止时释放冻结，禁止恢复已作废业务。
 - **退款**。确认后进入处理中。按原支付渠道及流水号提交模拟退款，未知时冻结不变。明确失败可在原申请内重新核验后重试。成功时扣减冻结、累计已退、更新原票展示状态、生成唯一退费票、写退款流水及通知。部分退费后的可履约数量须扣除已退部分。
-- **日结**。窗口交易发起与完成、日结预览与确认共享经办人、窗口、营业日账期锁。预览根据成功时间聚合各渠道收款与退款并生成版本。确认时重新聚合，检查预览版本、流水集合、实点现金与现金净额、各渠道小计、未决流水和未交接认领。任一不符拒绝确认。确认后拒绝在同一账期发起新交易，重复确认返回原单。跨日成功按实际成功日入账，未决交易跨日仍需核清后才能关闭相关账期。
+- **日结**　按实际成功日、经办人和窗口核算，重新校验票号摘要与实点现金净额，保留快照。跨日退款计入实际退款日。班结、交接和日结的事务边界见第 19.5 节。
 
 **核算示例**　单价 2,000 分的三份项目已收 6,000 分。申请退一份后剩余两份可申请。首笔成功退 2,000 分，再退剩余两份后累计 6,000 分，原票变为已全退。原支付仍为 6,000 分。如第二笔次日办理，首日净额为 4,000 分，次日记退款 4,000 分。日结展示收款合计减退款合计，各渠道净额之和必须与总净额相等。
 
@@ -770,3 +776,140 @@ AC-01 至 AC-14 见第 10 节。下列场景使用虚构资料、独立测试库
 | AC-42 | 未读通知、公告生效、偏好开关、切账号和首页钻取，逐项对比卡片与目标列表 |
 | AC-43 | 窗口建档至两次收款后再绑定，沿同一患者号核对就诊、已发布内容、缴费和审计 |
 | AC-44 | 自助预约至窗口收款、报告发布和领取，贯通两端、医生和护士，逐身份核对可见字段 |
+
+## 19. 收费窗口排班实现与发布（V1.3）
+
+对应[需求文档](./HOS-PRD.md)第 6.13 节、A-09 至 A-11、D-07、C-12 至 C-16 和 AC-45 至 AC-60。第 7.1 至 7.10 阶段复用现有职工会话、角色策略、收费窗口和账务流水。以下列出当前代码对外提供的契约，旧版目标模型中尚未落地的拆表及接口不构成部署依赖。
+
+### 19.1 模块与鉴权
+
+后端代码位于 `apps/api/src/modules/operations/`。`access.ts` 通过角色对应的 `pages`、`windowPermissions` 和策略拒绝项计算有效权限。`/me` 返回 `windowPermissions`，管理员通过 `windowPolicyOptions` 配置角色允许范围。每次请求在 `Access.run` 内读取当前身份和业务范围。前端菜单只负责展示，服务端还校验操作及对象归属。
+
+| 身份 | 入口及动作 | 服务端附加条件 |
+| --- | --- | --- |
+| 超级管理员 | 收费窗口、收费窗口排班 | 窗口维护需「收费窗口」，切换管控须同时有「收费窗口排班」。模板维护另需「班次设置」，发布或取消已发布班次另需「发布排班」 |
+| 超级管理员 | 在岗监管、调班审批 | 确认缺勤还需「发布排班」。批准变更还需「收费窗口排班」和「发布排班」，参与者不可自批 |
+| 超级管理员 | 交接班记录、异常交班审批 | 异常处理同时检查两项权限，仅能处理异常或超时记录 |
+| 超级管理员 | 窗口运营统计、窗口异常监管 | 每个页面分别校验自身权限，并同时要求「财务监管」「在岗监管」「交接班记录」。处置按钮独立鉴权 |
+| 科室主任 | 本科室窗口排班 | 仅当前科室、`publishedAt` 非空且非草稿。隐藏管理备注和申请审批内容 |
+| 收费员 | 我的排班、上下班签到、调班申请、交接班管理、班结 | 本人当前科室，协作按申请参与人或指定交接班次取数。班结还需签到权限，指定接班还需交接权限 |
+| 医生、护士、患者 | 无窗口排班管理入口 | 禁止借窗口编号、班次编号访问排班详情、考勤及财务。患者自助支付沿用独立权限 |
+
+前端由 `apps/web/src/app/page.tsx` 分派页面。`apps/web/src/features/` 下的 `windows.tsx` 提供按窗口、日期跳转的 `收费窗口排班/{windowId}/{day}` 入口。`window-calendar.tsx` 与 `window-calendar-form.tsx` 负责日历与编辑，`window-attendance.tsx`、`window-request.tsx`、`window-handover.tsx`、`window-operations.tsx` 分别处理考勤、申请、交接班结和监管。`cashier.tsx` 联动当前窗口及业务可用状态。切科、换窗或版本冲突后重新取数，禁止沿用上一窗口的认领、预览或岗位判断。
+
+### 19.2 数据模型与约束
+
+以 `packages/database/prisma/schema.prisma` 及同目录 `migrations/` 中的 SQL 为准。按顺序应用 `202612240001_window_schedule_foundation`、`202612240002_window_management`、`202612240003_attendance_order`。第一步需 PostgreSQL 支持 `btree_gist`。旧窗口保留人员关联，管控默认关闭，缺失编号由迁移按 `CK-` 加去除连字符后的 UUID 前 12 位大写字符回填。历史交易不推断班次。运行账号 `hos_app` 对考勤和班结表仅有 `SELECT, INSERT` 权限，对其余四张新增表另有 `UPDATE` 权限。
+
+| 物理表 | 关键字段 | 写入和保护规则 |
+| --- | --- | --- |
+| `cashier_windows`、`_CashWindowToUser` | `code, name, location, serviceType, serviceHours, departmentId, active, scheduleEnabled, version`，人员多对多 | 编号、名称各自全局唯一。保存时核验任职，收窄服务时间必须覆盖已发布和进行中班次 |
+| `cashier_shift_templates` | `name, startMinute, endMinute, active, version` | 分钟值为 0 至 1439，起止不相等。排班保存名称及时段快照，停用模板不改历史 |
+| `cash_window_schedules` | `windowId, departmentId, cashierId, templateId, shiftName, startAt, endAt, position, status, duty, remark, createdBy, publishedAt, version` | 关联窗口和复合任职键，`check_window_assignment` 触发器校验归属。岗位为 `PRIMARY` 或 `REVIEW` |
+| `cashier_attendance` | `scheduleId, scheduleVersion, event, requestId, reason, time` | 同班请求标识及同班版本分别唯一。签到、签退各至多一次，事件只追加，按班次版本还原顺序 |
+| `cashier_shift_requests` | `scheduleId, targetId, applicantId, replacementId, kind, requestedStart, requestedEnd, reason, partnerConfirmedAt, reviewerId, reviewNote, reviewedAt, status, version` | 原班和对方班次均参与有效申请冲突检查，保留同事确认与审批轨迹 |
+| `cashier_handovers` | `fromScheduleId, toScheduleId, notes, status, exceptionReason, reviewedBy, confirmedAt, version` | 转出班次唯一，可空转入班次唯一，禁止重复交接 |
+| `cashier_shift_closings` | `scheduleId, received, refunded, net, expectedCash, actualCash, difference, snapshot` | 每班一单，金额为整数分，净额和差额允许负值。班结单禁止更新和删除 |
+
+`window-calendar.ts` 将上海日期和时间转换为 `timestamptz`，跨午夜结束时间加一天。数据库按左闭右开区间 `[startAt, endAt)` 建立 GiST 排斥约束。`cashier_no_overlap` 覆盖同一收费员的所有窗口，`window_primary_no_overlap` 覆盖同一窗口主岗。仅取消状态退出冲突检查，草稿也占用区间。并发冲突返回 409，整批回滚。
+
+| 既有数据 | 关联变化 |
+| --- | --- |
+| `billing_orders.claimScheduleId` | 挂号自动认领与手动认领共用 `claimFor`，释放时与认领时间、人员、窗口一并清空 |
+| `payment_events.scheduleId` | 成功收款或退款时绑定实际经办班次，按 `actor, windowId, day` 保留原日结归属 |
+| `refund_requests.requestScheduleId`、`reviewScheduleId` | 申请与复核分别留痕，原收费班次不被退款覆盖 |
+| `receipt_prints.scheduleId` | 每次实际请求打印记录当前经办班次，补打不新增支付 |
+| `daily_closings.snapshot`、`shiftSummary` | 既有日结快照仍按营业日生成。`shiftSummary` 是可空预留字段，核算不依赖其填充 |
+
+### 19.3 查询与写入契约
+
+以下接口统一加 `/api/v1`。表中查询为 `GET /outpatient/{路径}`，动作使用 `POST /outpatient/actions/{动作}`，由 `outpatient.controller.ts` 分发。日期为 `YYYY-MM-DD`，时间为 `HH:mm`。收费员在窗口内办理业务另走第 16.3 节接口。
+
+| 模块 | 查询路径和参数 | 写动作与核心参数 |
+| --- | --- | --- |
+| 窗口管理 | `windows`，`window-shifts?windowId&day` | `window` 提交 `dept, name, code, location, serviceType, serviceHours, active, staff`，人员为工号数组。`windowControl` 提交 `id, expectedVersion, scheduleEnabled` |
+| 日历与班次 | `window-calendar?from&to`，首尾日期均含，最多 42 天 | `shiftTemplate` 提交 `name, start, end, active`。`shiftDraft` 传 `windowId, login, days, position, remark`，选模板时传 `templateId, templateVersion`，自定义传 `name, start, end`。单次最多 31 个不重复日期 |
+| 发布与调整 | 复用日历 | `shiftPublish`、`shiftCopy` 使用 `items` 数组，含 1 至 100 个不重复的 `id, expectedVersion` 对。复制至七天后生成草稿。`shiftCancel` 带 `reason` |
+| 考勤 | `window-attendance?day` | `shiftIn, shiftLeave, shiftResume, shiftOut, shiftAbsent` 使用班次标识及版本，暂离、提前签退和缺勤带 `reason`，最多 120 字。`shiftRelease` 另传认领笔数 `count` |
+| 申请 | `window-requests` 支持 `page, pageSize, kind, status, view, keyword`，`window-request-options?day&id` 取候选 | `shiftApply` 携带原班次、版本、`kind, reason`。`shiftPartner`、`shiftReview` 携带申请标识、版本、`agree, note`，无替班请假批准还需 `confirmVacancy`。`shiftWithdraw` 撤回 |
+| 班结 | `window-closings?day` 查本人记录，`window-closing?id&version` 预览 | `shiftSettle` 使用 `id, expectedVersion, stamp, cash`，按情况提交 `toId, notes, reason`，`toId` 为接班班次标识 |
+| 交接 | `window-handovers?day` | `handoverAccept, handoverReport, handoverResolve` 使用交接记录的 `id, expectedVersion`，反馈与审批另传 `reason` |
+| 运营监管 | `window-statistics`、`window-alerts` 使用 `from, to, departmentId, windowId, actor`，`actor` 为工号 | 查询不写账。跳转原业务或复用 `shiftAbsent`、`handoverResolve` 处置 |
+
+**并发和重试**　排班写动作使用 `clinical.ts` 的 `once`。`Idempotency-Key` 为 8 至 100 个字母、数字、短横线或下划线。按职工、科室与提交键定位回执，方法、路径与请求体构成指纹。同键同参复用结果，同键改参返回 409。修改现有对象时传其 `id, expectedVersion`，按目标对象版本校验。网络重试保留原键及原请求，变更参数时重新读取版本并生成新键。输入或日期错误返回 400，权限不足返回 403，冲突或状态过期返回 409。批量变动逐条留痕，回执返回首条标识及数量。
+
+例如，使用 `POST /api/v1/outpatient/actions/shiftDraft` 新建自定义跨日主岗草稿。示例中的窗口、工号、日期须替换为目标环境获授权且符合服务时间的未来班次。
+
+```json
+{
+  "windowId": "12345678-1234-4123-8123-123456789abc",
+  "login": "20001",
+  "days": ["2027-01-05"],
+  "name": "夜班",
+  "start": "22:00",
+  "end": "06:00",
+  "position": "PRIMARY",
+  "remark": "跨日排班示例"
+}
+```
+
+### 19.4 班次状态和业务事务
+
+**配置保护**　`window-management.ts` 核对启用窗口的授权工号、科室和账号，`organization.ts` 处理任职和账号变化。停窗、换科、解除授权前按受影响范围检查未结班次、待处理申请、交接、有效待收认领、未决退费和未日结流水。`window-schedule.ts` 单独校验管控开关的权限、版本及未决事项，维护基本资料不能顺带关闭管控。
+
+| 事件 | 排班状态 `status` | 在岗状态 `duty` | 关键限制 |
+| --- | --- | --- | --- |
+| 新增、发布 | `DRAFT → PUBLISHED` | `WAITING` | 发布时重验窗口、服务时段、任职、人员授权和冲突 |
+| `SIGN_IN` | `PUBLISHED → IN_PROGRESS` | `WAITING → ON_DUTY` | 班内本人操作，不能同时存在本人其他未签退班次 |
+| `LEAVE / RESUME` | `IN_PROGRESS` | `ON_DUTY ↔ AWAY` | 暂离前检查认领，返岗仍需检查接班状态 |
+| `BEGIN_HANDOVER` | `IN_PROGRESS` | `HANDOVER` | 与班结、交接记录同一事务，提交后本班停止办理 |
+| `SIGN_OUT` | `IN_PROGRESS → COMPLETED` | `SIGNED_OUT` | 核对有效认领、班结要求及双向未结交接，提前签退填写原因 |
+| 取消、`ABSENCE` | 取消至 `CANCELLED`，缺勤经 `EXCEPTION` 再取消 | 普通取消为 `WAITING`，缺勤为 `ABSENT` | 核对关联申请和交接，缺勤仅限过班未签到，不能伪造打卡 |
+
+未启用管控时不开放该窗口的考勤动作。`window-attendance.ts` 按服务端时间计算迟到、早退和过班状态，按排班版本更新并追加考勤。`cashier.controller.ts` 对每次 `POST /cashier/:action` 校验当前科室、启用窗口、人员绑定和动作权限。`scheduleEnabled=false` 时保留原授权路径。启用后按以下顺序判断。
+
+1. `requireDuty` 在当前事务中按人员、窗口和时间查已发布班次，要求有「上下班签到」权限、`IN_PROGRESS` 且 `ON_DUTY`。排班和岗位由服务端推导，客户端不能指定交易所属班次。
+2. 若本班已班结、存在待确认或异常的转入交接，或前一相邻同岗其他人员尚欠交班，则阻止办理。`awaitingPrior` 和批量查询 `waitingForHandover` 覆盖后班已经签到、尚未产生转入记录的空档。管理员监管、收费员工作台和异常提醒使用一致的等待条件。
+3. `review` 限复核岗，`print` 允许两岗打印本人本窗口经办凭证，其他受控动作限主岗。`dashboard` 仅在可收款时返回待收清单，`refunds` 仅向有权复核且满足岗位条件者扩展待审范围。`history, tickets, closing, close, paymentResult` 仍需原权限与窗口授权，不强制在岗。
+4. `window-billing.ts` 统一处理认领与账期。有效认领按 15 分钟核对，`shiftRelease` 校验所见笔数防止误释放。`submitOnce` 处理收款等动作的重放。响应丢失用原提交键和原请求体查询 `paymentResult`，不得生成第二笔支付。
+
+### 19.5 班结、交接与变更审批
+
+`window-handover.ts` 预览按班次读取流水并复核经办人、窗口及收退款类型，返回 `received, refunded, net, expectedCash, claims, candidates, snapshot, stamp`。净额为收费减退款，应有现金只计算现金渠道，差额为 `cash − expectedCash`。提交时重算预览并比较 `stamp`，有效认领未释放、候选变化或流水变化均不落单。待审核退费需 `notes`，现金差异需 `reason`。
+
+- **班结与交班**　按排班版本进入交班状态，同事务写入不可改写的班结快照、交接记录和考勤。若有同窗同岗相邻的其他接班人，`toId` 必须从候选中选择。无差异且无接班人时 `CLOSED`，有接班人时 `PENDING`，存在差异时 `EXCEPTION`。
+- **接班与异常**　仅指定接班人能在接班时段签到在岗后确认至 `CONFIRMED`。双方反馈可转 `EXCEPTION`。管理员核实异常或接班时段已结束的待确认交接，追加处理意见和审核人并置 `CLOSED`。不能覆盖原班结金额。前班仍需自行签退。
+- **日结**　`settlement.ts` 依据 `day, actor, windowId` 重取同一营业日流水，按标识排序后用票号序列生成摘要，核对 `stamp` 与现金净额。无流水、现金差异或摘要不符拒绝确认。成功后写入唯一 `daily_closings` 记录，`ensureOpen` 阻止同人同窗在已结当天继续办理受限交易。跨午夜班次不改变各笔流水的营业日。
+- **申请与生效**　`window-request.ts` 支持 `CHANGE` 加 `day, start, end`，`SWAP` 加 `targetId, targetVersion`，`LEAVE` 可加替班人工号 `login`。枚举预留的 `SUBSTITUTE, OVERTIME` 未开放独立申请。涉及同事先进入 `WAITING_PARTNER`，同意后为 `PENDING`，不涉及同事直接待审。拒绝为 `REJECTED`，撤回为 `CANCELLED`。`EXPIRED` 按关联班次及拟调入时段的最早开始时间计算，无需写入状态列。通过前再次验证版本、人员、授权、冲突与交接依赖，在同一事务取消原班、按方案发布替代班并标记 `APPROVED`。请假无人替班须明确 `confirmVacancy=true`。
+
+### 19.6 统计及异常定位
+
+`window-operations.ts` 按上海日期接受连续 1 至 31 天，基于实际窗口过滤，排除线上自助。班次按开班日归集，收费、退款按流水营业日分别累计，按日、窗口、收费员工号和渠道汇总。日结比对采用同人、同窗、同日净额。班结及日结仅用于核对，不能再次入账。
+
+异常从排班、在岗、交接、班结、流水和日结实时计算，无独立的可手工清除告警表。查询包含今天时兼顾跨日未处理事项。主岗空缺仅对启用管控且处于服务时段的窗口检查，按工号过滤时不推断全窗空缺。合并同一交接的现金差异和异常，区分提醒、待处理、已处理。前端异常页每 30 秒刷新，按原日期和目标窗口定位排班、在岗、交接或财务记录，处置后重新查询。
+
+### 19.7 验收追踪与部署
+
+在项目根目录运行下表中的 `npm run` 脚本。用隔离测试环境验证业务写入，验收编号表示覆盖目标，实际通过情况以对应版本的执行记录为准。
+
+| 阶段 | 需求验收 | 脚本 | 核查重点 |
+| --- | --- | --- | --- |
+| 7.1 | AC-45 | `test:phase71`、`test:phase71:postgres` | 迁移、授权兼容、排斥约束及不可改写性，真实 PostgreSQL 检查独立执行 |
+| 7.2 | AC-46、AC-47 | `test:phase72` | 窗口编号、服务时间、人员及停用保护 |
+| 7.3 | AC-48、AC-49 | `test:phase73` | 日历范围、跨日、角色投影、并发冲突和批量回滚 |
+| 7.4 | AC-50 | `test:phase74` | 考勤顺序、版本、迟到早退与缺勤 |
+| 7.5 | AC-51、AC-52 | `test:phase75` | 岗位、认领、支付重放、复核和打印留痕 |
+| 7.6 | AC-53、AC-54 | `test:phase76` | 等待交班、预览失效、差额、超时与跨日对账 |
+| 7.7 | AC-55、AC-56 | `test:phase77` | 同事确认、审批权限、失效和原子替换 |
+| 7.8 | AC-57、AC-58 | `test:phase78` | 分组对账、历史异常、处置权限及去重 |
+| 7.9 | AC-59 | `test:phase79`、`test:phase79:browser` | 连续模拟交易、不同身份页面、后班先签到与跨窗隔离 |
+| 7.10 | AC-60 | `deploy:check`、`test:phase710`、`deploy:phase710`、`deploy:phase710:verify` | 区分离线校验、实际升级和发布后只读复查 |
+
+**升级顺序**　沿用[部署说明](./README.md)中已有版本登记和持久卷的 `hos-release` 容器环境。先确认 Docker 引擎、现有版本、卷、备份空间和维护时段。执行环境及离线检查后才运行升级命令，禁止同时执行其他部署、恢复操作。
+
+1. `scripts/deploy.mjs` 构建镜像，停写后生成 PostgreSQL 与 MinIO 签名冷备，记录原版本、备份编号及隔离恢复项目名。Redis 不作为账务恢复依据。
+2. 在隔离卷还原原版本并演练迁移。核对成功后再升级目标库。`scripts/window-release.mjs` 与 `infra/deploy/reconcile.mjs` 核对业务数据、人员授权、六张排班表、打印记录、账务、附件和审计。保留恢复副本并限制访问。
+3. 通过 HTTPS 核对职工及患者入口、就绪状态、接口文档关闭、窗口菜单资源和九个匿名查询返回 401。全部通过后更新 `release.json`。`deploy:phase710:verify` 只复查入口，无签到或账务写入，不能代替完整业务联调。
+4. 正式迁移前失败时尝试恢复原服务。正式迁移开始后核对失败则保持停写，核查迁移与冷备，先验证旧镜像兼容性再决定是否使用 `npm run deploy:rollback -- current`。镜像回退不回滚数据，禁止删除原卷或重新初始化。
+
+**截至 2026-12-26 的验收边界**　已有业务联调和离线发布检查记录。此前目标环境未能访问 Docker 引擎，默认 HTTPS 端口 9443 未连通。生产冷备、恢复演练、实际迁移和升级后复查尚无完整通过记录，AC-60 保持待验收。
