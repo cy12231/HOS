@@ -1,7 +1,7 @@
 name: hos
 services:
   postgres:
-    image: postgres:17-alpine
+    image: ${HOS_POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_DB: hos
       POSTGRES_USER: hos_owner
@@ -59,12 +59,20 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: ${MINIO_BUCKET:?缺少存储桶名称}
+      KNOWLEDGE_ENABLED: ${KNOWLEDGE_ENABLED:-1}
+      KNOWLEDGE_BUCKET: ${KNOWLEDGE_BUCKET:-hos-knowledge}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
         mc alias set hos http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
         mc mb --ignore-existing "hos/$$MINIO_BUCKET"
         mc anonymous set none "hos/$$MINIO_BUCKET"
+        if [ "$$KNOWLEDGE_ENABLED" = 1 ]; then
+          echo "$$KNOWLEDGE_BUCKET" | grep -Eq '^hos-knowledge(-[a-z0-9]{1,40})?$$'
+          test "$$KNOWLEDGE_BUCKET" != "$$MINIO_BUCKET"
+          mc mb --ignore-existing "hos/$$KNOWLEDGE_BUCKET"
+          mc anonymous set none "hos/$$KNOWLEDGE_BUCKET"
+        fi
 
 volumes:
   pgdata:

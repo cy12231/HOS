@@ -273,6 +273,65 @@ test('PostgreSQL · 7.1 窗口排班旧库升级、并发约束与应用账号�
   })
 })
 
+test('PostgreSQL · 8.1 知识库旧库升级、权限及后台依赖', async () => {
+  await isolated(async (owner) => {
+    const tmp = mkdtempSync(resolve('node_modules/hos-knowledge-upgrade-'))
+    try {
+      cpSync(join(root, 'schema.prisma'), join(tmp, 'schema.prisma'))
+      for (const path of readdirSync(join(root, 'migrations'))) {
+        if (path === 'migration_lock.toml' || path < '202612260001_knowledge_foundation')
+          cpSync(join(root, 'migrations', path), join(tmp, 'migrations', path), { recursive: true })
+      }
+      deploy(tmp)
+      const { upgradeKnowledge } = await import('./knowledge-postgres')
+      await upgradeKnowledge(owner, () => deploy())
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})
+
+test('PostgreSQL · 8.2 知识库并发变更与授权查询', async (t) => {
+  await isolated(async () => {
+    deploy()
+    await t.test('8.2 · 应用账号执行授权、检索、版本冲突与停用', async (ctx) => {
+      const flag = process.env.KNOWLEDGE_ENABLED
+      process.env.KNOWLEDGE_ENABLED = '1'
+      ctx.after(() => {
+        if (flag === undefined) delete process.env.KNOWLEDGE_ENABLED
+        else process.env.KNOWLEDGE_ENABLED = flag
+      })
+      const { session, db } = await startHospital(ctx, false)
+      const head = await session('10023')
+      const doctor = await session('10021')
+      const outside = await session('10024')
+      const list = '/knowledge/bases'
+      const { id: departmentId } = await db.department.findUniqueOrThrow({ where: { code: 'heart' } })
+      const { id } = await head(list, 'POST', { name: '科内资料', type: 'DEPARTMENT', tags: ['入职'] })
+      const path = list + '/' + id
+      const updates = await Promise.all(
+        ['培训', '流程'].map((name) =>
+          head(path, 'PATCH', { name, expectedVersion: 1 }, [200, 409]),
+        ),
+      )
+      assert.deepEqual(updates.sort(), [200, 409])
+      await head(path + '/permissions', 'PUT', {
+        expectedVersion: 2,
+        rules: [
+          { subjectType: 'STAFF', roleCode: 'DOCTOR', departmentId, action: 'READ', effect: 'ALLOW' },
+        ],
+      })
+      await head(path + '/status', 'POST', { expectedVersion: 3, active: true })
+      assert.equal((await doctor(list + '?q=入职')).total, 1)
+      assert.equal((await outside(list + '?q=入职')).total, 0)
+      await head(path + '/status', 'POST', { expectedVersion: 4, active: false })
+      await doctor(path, 'GET', undefined, 404)
+      assert.equal((await doctor(list)).total, 0)
+      assert.equal((await head(list + '?manage=1&active=0')).total, 1)
+    })
+  })
+})
+
 test('PostgreSQL · 空库联调', async (t) => {
   await isolated(async (owner) => {
     deploy()

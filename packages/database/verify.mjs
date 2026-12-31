@@ -43,6 +43,49 @@ try {
   await db.cashierShiftRequest.count()
   await db.cashierHandover.count()
   await db.cashierShiftClosing.count()
+  await db.knowledgeBase.count()
+  await db.knowledgePermission.count()
+  await db.knowledgeCategory.count()
+  await db.knowledgeTag.count()
+  await db.knowledgeBaseTag.count()
+  await db.knowledgeTask.count()
+  await db.knowledgeDocument.count()
+  await db.knowledgeDocumentTag.count()
+  await db.knowledgeDocumentVersion.count()
+  await db.knowledgeRead.count()
+  await db.knowledgeReview.count()
+  await db.knowledgeReviewerGrant.count()
+  await db.knowledgeConversation.count()
+  await db.knowledgeMessage.count()
+  await db.knowledgeCitation.count()
+  await db.knowledgeFavorite.count()
+  await db.knowledgeFeedback.count()
+  const [knowledge] = await db.$queryRaw`
+    SELECT has_table_privilege(current_user,'knowledge_bases','DELETE,TRUNCATE') OR
+      has_table_privilege(current_user,'knowledge_documents','DELETE,TRUNCATE') OR
+      has_table_privilege(current_user,'knowledge_document_versions','DELETE,TRUNCATE') OR
+      has_column_privilege(current_user,'knowledge_document_versions','objectKey','UPDATE') OR
+      has_table_privilege(current_user,'knowledge_tasks','DELETE,TRUNCATE') AS destructive`
+  assert.equal(knowledge.destructive, false, '知识库和任务不允许物理删除')
+  const [qna] = await db.$queryRaw`
+    SELECT has_table_privilege(current_user,'knowledge_conversations','SELECT,INSERT,UPDATE') AS conversations,
+      has_table_privilege(current_user,'knowledge_messages','SELECT,INSERT,UPDATE') AS messages,
+      has_table_privilege(current_user,'knowledge_citations','SELECT,INSERT') AS citations,
+      has_table_privilege(current_user,'knowledge_messages','DELETE,TRUNCATE') AS destructive`
+  assert.ok(
+    qna.conversations && qna.messages && qna.citations && !qna.destructive,
+    '知识问答权限异常',
+  )
+  await db.knowledgeUsageEvent.count()
+  const [usage] = await db.$queryRaw`
+    SELECT has_table_privilege(current_user,'knowledge_usage_events','INSERT') AS writable,
+      has_table_privilege(current_user,'knowledge_usage_events','UPDATE,DELETE,TRUNCATE') AS rewrite`
+  assert.ok(usage.writable && !usage.rewrite, '知识统计事件只允许追加和查询')
+  if (process.env.KNOWLEDGE_VECTOR_ENABLED === '1') {
+    const [vector] =
+      await db.$queryRaw`SELECT extversion FROM pg_extension WHERE extname = 'vector'`
+    assert.ok(vector?.extversion, '请先安装并验证知识库向量扩展')
+  }
   const [shift] = await db.$queryRaw`
     SELECT has_table_privilege(current_user,'cash_window_schedules','INSERT') AS schedule,
       has_table_privilege(current_user,'cashier_attendance','UPDATE,DELETE,TRUNCATE')

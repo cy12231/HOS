@@ -40,7 +40,10 @@ export class HttpErrorFilter implements ExceptionFilter {
     const requestId = response.locals.requestId
     const cause = databaseProblem(error) ?? error
     const status = cause instanceof HttpException ? cause.getStatus() : 500
-    const [code, message] = errors[status] ?? ['REQUEST_FAILED', '请求失败，请稍后重试']
+    const [code, message] =
+      status === 413 && host.switchToHttp().getRequest().path.includes('/knowledge/')
+        ? ['FILE_TOO_LARGE', '知识文档不能超过 20 兆字节']
+        : errors[status] ?? ['REQUEST_FAILED', '请求失败，请稍后重试']
     if (status >= 500) Logger.error({ requestId, status, code }, '接口异常')
     if (!response.headersSent)
       response.status(status).json({

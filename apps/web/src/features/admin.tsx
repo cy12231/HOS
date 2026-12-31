@@ -376,6 +376,8 @@ function Permissions() {
   const { data, save, notify, allowed, go } = useHospital()
   const [role, setRole] = useState<Role>('医生')
   const denied = data.denied[role] ?? []
+  const windows = data.windowPolicyOptions?.[role] ?? []
+  const knowledge = data.knowledgePolicyOptions?.[role] ?? []
   return (
     <section className="panel">
       <div className="tabs">
@@ -396,15 +398,24 @@ function Permissions() {
           )}
         </p>
       )}
-      {[...menus[role], ...(data.windowPolicyOptions?.[role] ?? [])].map((name, i) => {
+      {[...menus[role], ...windows, ...knowledge].map((name, i) => {
         const needsLookup =
           role === '收费员' &&
           denied.includes('患者查档') &&
           ['新增患者', '账号激活'].includes(name)
+        const needsReading = denied.includes('知识阅读') && ['知识下载', '知识问答'].includes(name)
         const fixed = (!i && role !== '收费员') || name === '角色权限'
         return (
           <Fragment key={name}>
-            {i === menus[role].length && <h2>收费窗口排班权限</h2>}
+            {i === menus[role].length && windows.length > 0 && <h2>收费窗口排班权限</h2>}
+            {i === menus[role].length + windows.length && (
+              <>
+                <h2>知识库权限</h2>
+                <p className="summary">
+                  这里只设置角色的权限上限。阅读、下载和问答还需在知识库内授权，下载和问答均需阅读权限。
+                </p>
+              </>
+            )}
             {name === '窗口运营统计' && (
               <p className="summary">
                 窗口运营统计与窗口异常监管均需同时启用财务监管、在岗监管和交接班记录。
@@ -414,11 +425,17 @@ function Permissions() {
             <label className="check-row">
               {name}
               <span>
-                {fixed ? '基础权限' : needsLookup ? '需先启用患者查档' : ''}
+                {fixed
+                  ? '基础权限'
+                  : needsLookup
+                    ? '需先启用患者查档'
+                    : needsReading
+                      ? '需先启用知识阅读'
+                      : ''}
                 <input
                   type="checkbox"
-                  disabled={fixed || needsLookup}
-                  checked={!needsLookup && !denied.includes(name)}
+                  disabled={fixed || needsLookup || needsReading}
+                  checked={!needsLookup && !needsReading && !denied.includes(name)}
                   onChange={(e) => {
                     const next = e.target.checked
                       ? denied.filter((p) => p !== name)

@@ -18,10 +18,12 @@ import { Database } from './modules/operations/database'
 
 import { CashierController } from './modules/operations/cashier.controller'
 import { PatientController } from './modules/operations/patient.controller'
+import { KnowledgeController } from './modules/knowledge/knowledge.controller'
 
 // 应用模块
 @Module({
   controllers: [
+    KnowledgeController,
     HealthController, // 系统运行状态检查控制器
     OperationsController, // 操作控制器，负责处理操作相关接口
     ClinicalController, // 临床控制器，负责处理临床相关操作

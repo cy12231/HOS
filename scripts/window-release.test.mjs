@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { originalTables } from '../infra/deploy/business-state.mjs'
 import {
+  checkRestoredBaseline,
   checkWindowRoutes,
   checkWindowAssets,
   checkUpgrade,
@@ -15,6 +17,7 @@ const before = {
   payments: [{ channel: '现金', _count: 1, _sum: { amount: 1000 } }],
   refunds: [],
   business: {
+    ...Object.fromEntries(originalTables.map((name) => [name, { total: '0', checksum: null }])),
     payment_events: { total: '1', checksum: 'old' },
     patients: { total: '1', checksum: 'same' },
   },
@@ -37,6 +40,21 @@ function migrated() {
   }
   return report
 }
+
+test('旧版清单需要独立的冷备摘要，恢复前后及迁移前后均须匹配', () => {
+  const { business, ...legacy } = before
+  const restored = structuredClone(business)
+  checkRestoredBaseline(business, restored)
+  checkUpgrade(legacy, migrated(), business)
+  for (const invalid of [undefined, null, {}, [], { ...business, patients: undefined }]) {
+    assert.throws(() => checkUpgrade(legacy, migrated(), invalid), /升级前业务表/)
+  }
+  restored.patients.checksum = 'changed'
+  assert.throws(() => checkRestoredBaseline(business, restored), /隔离恢复库/)
+  assert.throws(() => checkUpgrade(legacy, migrated(), restored), /patients/)
+  assert.throws(() => checkUpgrade({ ...legacy, audits: 2 }, migrated(), business), /审计/)
+  assert.throws(() => checkUpgrade({ ...before, business: null }, migrated(), business), /升级前/)
+})
 
 test('新增列可改变行摘要，旧账务、档案和窗口授权核对不可跳过', () => {
   checkUpgrade(before, migrated())

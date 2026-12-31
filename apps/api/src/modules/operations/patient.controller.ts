@@ -1,7 +1,25 @@
 import { auditFailed } from '../health/metrics'
+import { capabilities, patientScope, patientKnowledge } from '../knowledge/policy'
+import { failedUsage } from '../knowledge/usage'
+import { catalog } from '../knowledge/catalog'
+import { accessFile, attachment, documents, reads } from '../knowledge/document-read'
+import {
+  addFavorite,
+  ask,
+  conversationMessages,
+  conversations,
+  createConversation,
+  feedback,
+  favorites,
+  lookup,
+  removeConversation,
+  removeFavorite,
+  search,
+  stopMessage,
+} from '../knowledge/qna'
 import { download } from './attachments'
 import { submitOnce } from './operation-receipt'
-import { Controller, Get, Inject, Post, Req, Res } from '@nestjs/common'
+import { Controller, Delete, Get, Inject, Post, Put, Req, Res } from '@nestjs/common'
 import { randomBytes, randomInt } from 'node:crypto'
 import type { Request, Response } from 'express'
 import type { Patient, PortalAccount } from '@prisma/client'
@@ -215,6 +233,7 @@ async function state(tx: Tx, p: Patient, a: PortalAccount, q: Body) {
     readAt: a.readAt,
     events,
     hospital: hospital.name,
+    knowledgeEnabled: patientKnowledge(),
     notice: hospital.notice,
     hold: hospital.holdMinutes,
     ...(needs('booking') ? await bookingOptions(tx, p.hospitalId) : { slots: [], doctors: [] }),
@@ -227,6 +246,24 @@ async function state(tx: Tx, p: Patient, a: PortalAccount, q: Body) {
 }
 const path = '/api/v1/patient'
 const actions: Record<string, string> = {
+  knowledgeCapabilities: '查询患者知识库权限',
+  knowledgeCatalog: '查看患者服务知识库',
+  knowledgePreview: '预览患者服务资料',
+  knowledgeDownload: '下载患者服务资料',
+  knowledgeDocuments: '查询患者服务资料',
+  knowledgeReads: '患者知识库最近阅读',
+  knowledgeSearch: '检索患者服务知识',
+  knowledgeLookup: '查询业务知识',
+  knowledgeConversation: '新建问答会话',
+  knowledgeMessage: '提交问答问题',
+  knowledgeConversations: '查询问答历史',
+  knowledgeMessages: '查询问答消息',
+  knowledgeConversationDelete: '删除问答会话',
+  knowledgeStop: '停止生成回答',
+  knowledgeFeedback: '提交问答反馈',
+  knowledgeFavorites: '查询知识收藏',
+  knowledgeFavoriteAdd: '收藏知识内容',
+  knowledgeFavoriteDelete: '取消知识收藏',
   state: '就医概览',
   read: '读取通知',
   profile: '修改个人资料',
@@ -409,6 +446,74 @@ export class PatientController {
   @Get('state') load(@Req() req: Request) {
     return this.execute(req, 'state')
   }
+  @Get('knowledge/capabilities') knowledge(@Req() req: Request) {
+    return this.execute(req, 'knowledgeCapabilities')
+  }
+  @Get(['knowledge/bases', 'knowledge/bases/:base', 'knowledge/bases/:base/taxonomy'])
+  catalog(@Req() req: Request) {
+    return this.execute(req, 'knowledgeCatalog')
+  }
+  @Get('knowledge/documents')
+  documents(@Req() req: Request) {
+    return this.execute(req, 'knowledgeDocuments')
+  }
+  @Get('knowledge/reads')
+  reads(@Req() req: Request) {
+    return this.execute(req, 'knowledgeReads')
+  }
+  @Post('knowledge/search')
+  knowledgeSearch(@Req() req: Request) {
+    return this.execute(req, 'knowledgeSearch')
+  }
+  @Post('knowledge/conversations')
+  knowledgeConversation(@Req() req: Request) {
+    return this.execute(req, 'knowledgeConversation')
+  }
+  @Post('knowledge/conversations/:conversation/messages')
+  knowledgeMessage(@Req() req: Request) {
+    return this.execute(req, 'knowledgeMessage')
+  }
+  @Post('knowledge/lookups/:kind') knowledgeLookup(@Req() req: Request) {
+    return this.execute(req, 'knowledgeLookup')
+  }
+  @Get('knowledge/conversations') knowledgeConversations(@Req() req: Request) {
+    return this.execute(req, 'knowledgeConversations')
+  }
+  @Get('knowledge/conversations/:conversation/messages') knowledgeMessages(@Req() req: Request) {
+    return this.execute(req, 'knowledgeMessages')
+  }
+  @Delete('knowledge/conversations/:conversation') knowledgeConversationDelete(
+    @Req() req: Request,
+  ) {
+    return this.execute(req, 'knowledgeConversationDelete')
+  }
+  @Post('knowledge/conversations/:conversation/messages/:message/stop') knowledgeStop(
+    @Req() req: Request,
+  ) {
+    return this.execute(req, 'knowledgeStop')
+  }
+  @Put('knowledge/conversations/:conversation/messages/:message/feedback') knowledgeFeedback(
+    @Req() req: Request,
+  ) {
+    return this.execute(req, 'knowledgeFeedback')
+  }
+  @Get('knowledge/favorites') knowledgeFavorites(@Req() req: Request) {
+    return this.execute(req, 'knowledgeFavorites')
+  }
+  @Post('knowledge/favorites') knowledgeFavoriteAdd(@Req() req: Request) {
+    return this.execute(req, 'knowledgeFavoriteAdd')
+  }
+  @Delete('knowledge/favorites/:favorite') knowledgeFavoriteDelete(@Req() req: Request) {
+    return this.execute(req, 'knowledgeFavoriteDelete')
+  }
+  @Get('knowledge/versions/:file/preview')
+  preview(@Req() req: Request) {
+    return this.execute(req, 'knowledgePreview')
+  }
+  @Get('knowledge/versions/:file/download')
+  async downloadKnowledge(@Req() req: Request, @Res() res: Response) {
+    attachment(res, await this.execute(req, 'knowledgeDownload'))
+  }
   @Post(':action') async mutate(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     origin(req)
     const action = str(req.params.action)
@@ -440,6 +545,29 @@ export class PatientController {
       const { patientId, account: a } = session,
         p = a.patient
       auditTarget = '患者-' + fingerprint('审计', patientId).slice(0, 16)
+      if (action.startsWith('knowledge')) {
+        if (action !== 'knowledgeCapabilities') check(patientKnowledge(), 404, '患者知识库尚未开放')
+        check(
+          req.method === 'GET' ||
+            [
+              'knowledgeSearch',
+              'knowledgeLookup',
+              'knowledgeConversation',
+              'knowledgeMessage',
+              'knowledgeConversations',
+              'knowledgeMessages',
+              'knowledgeConversationDelete',
+              'knowledgeStop',
+              'knowledgeFeedback',
+              'knowledgeFavorites',
+              'knowledgeFavoriteAdd',
+              'knowledgeFavoriteDelete',
+            ].includes(action),
+          404,
+        )
+        if (typeof req.params.file === 'string' && /^[a-f0-9-]{36}$/i.test(req.params.file))
+          auditTarget += ' · 知识版本 ' + req.params.file
+      }
       if (
         ['report', 'attachment'].includes(action) &&
         typeof b.id === 'string' &&
@@ -456,6 +584,47 @@ export class PatientController {
           result: '成功',
         },
       })
+      if (action === 'knowledgeDocuments')
+        return documents(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeReads') return reads(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgePreview' || action === 'knowledgeDownload')
+        return accessFile(
+          tx,
+          patientScope(p.hospitalId),
+          patientId,
+          req,
+          action === 'knowledgeDownload',
+        )
+      if (action === 'knowledgeCatalog') {
+        check(req.method === 'GET', 404)
+        return catalog(tx, patientScope(p.hospitalId), req)
+      }
+      if (action === 'knowledgeCapabilities') {
+        check(req.method === 'GET', 404)
+        fields(req.query, 'baseId')
+        return capabilities(tx, patientScope(p.hospitalId), req.query.baseId)
+      }
+      if (action === 'knowledgeSearch') return search(tx, patientScope(p.hospitalId), req)
+      if (action === 'knowledgeLookup') return lookup(tx, patientScope(p.hospitalId), req)
+      if (action === 'knowledgeConversation')
+        return createConversation(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeMessage') return ask(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeConversations')
+        return conversations(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeMessages')
+        return conversationMessages(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeConversationDelete')
+        return removeConversation(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeStop')
+        return stopMessage(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeFeedback')
+        return feedback(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeFavorites')
+        return favorites(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeFavoriteAdd')
+        return addFavorite(tx, patientScope(p.hospitalId), patientId, req)
+      if (action === 'knowledgeFavoriteDelete')
+        return removeFavorite(tx, patientScope(p.hospitalId), patientId, req)
       if (action === 'state')
         return { ...(await state(tx, p, a, req.query)), csrf: csrf(token), version: a.version }
       if (action === 'logout') {
@@ -613,6 +782,8 @@ export class PatientController {
       }
       return { ok: true }
     }).catch(async (error) => {
+      if (!(error instanceof Problem) || error.getStatus() >= 500)
+        await failedUsage(req, this.db.client, error)
       if (action === 'attachment' || action === 'report') {
         await this.db.client.audit
           .create({

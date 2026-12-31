@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
+import { originalTables } from '../infra/deploy/business-state.mjs'
 
 const changes = new Set([
   'billing_orders',
@@ -22,7 +23,31 @@ const tables = [
   'receipt_prints',
 ]
 
-export function checkUpgrade(before, after) {
+export function checkBaseline(business) {
+  assert.ok(
+    business && typeof business === 'object' && !Array.isArray(business),
+    '缺少升级前业务表核对结果，请重新执行冷备升级',
+  )
+  for (const name of originalTables) {
+    const row = business[name]
+    assert.ok(
+      typeof row?.total === 'string' &&
+        /^\d+$/.test(row.total) &&
+        (row.total === '0' ? row.checksum === null : typeof row.checksum === 'string'),
+      '升级前业务表核对结果缺失或无效，表名 ' + name,
+    )
+  }
+}
+
+export function checkRestoredBaseline(business, restored) {
+  checkBaseline(business)
+  assert.ok(isDeepStrictEqual(business, restored), '隔离恢复库与冷备前的业务表摘要不一致')
+}
+
+export function checkUpgrade(before, after, baseline) {
+  const business = Object.hasOwn(before, 'business') ? before.business : baseline
+  checkBaseline(business)
+  assert.ok(after?.business, '缺少迁移后的业务表核对结果')
   // 新增可空列也会改变整行摘要。对这些表核对行数，另核对账务分组和两次迁移结果。
   for (const name of ['attachments', 'digest', 'audits', 'bills', 'payments', 'refunds']) {
     assert.ok(
@@ -30,7 +55,7 @@ export function checkUpgrade(before, after) {
       '升级后附件、审计或账务汇总不同，请保持停写并核查',
     )
   }
-  for (const [name, previous] of Object.entries(before.business)) {
+  for (const [name, previous] of Object.entries(business)) {
     const current = after.business[name]
     assert.ok(
       current &&

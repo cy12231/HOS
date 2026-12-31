@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { staffKnowledge, knowledgeOptions } from '../knowledge/policy'
 import { passwordError, validPassword } from '../../../../../packages/contracts/password.cjs'
 import { type RoleCode } from '@prisma/client'
 import {
@@ -182,6 +183,7 @@ export async function workspace(c: Context) {
     : []
   return {
     demo,
+    knowledgeEnabled: staffKnowledge(c),
     businessDay: localDay(),
     user: me,
     users,
@@ -201,6 +203,12 @@ export async function workspace(c: Context) {
         )
       : undefined,
     windowPermissions: (windowPermissions[role] ?? []).filter(can),
+    knowledgePolicyOptions:
+      staffKnowledge(c) && can('角色权限')
+        ? Object.fromEntries(
+            policies.map((p) => [p.identity.displayName, knowledgeOptions(p.role)]),
+          )
+        : undefined,
     permissions: pages[role]
       .filter(can)
       .filter((p) => !['新增患者', '账号激活'].includes(p) || can('患者查档'))
@@ -294,7 +302,8 @@ export async function permissions(c: Context, name: string, b: Body) {
       denied.every(
         (p) =>
           (pages[code].slice(code === 'CASHIER' ? 0 : 1).includes(p) && p !== '角色权限') ||
-          windowPermissions[code]?.includes(p),
+          windowPermissions[code]?.includes(p) ||
+          knowledgeOptions(code).includes(p),
       ),
   )
   changed(

@@ -3,7 +3,7 @@ services:
   postgres:
     restart: unless-stopped
     networks: [data]
-    image: postgres:17-alpine
+    image: ${HOS_POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_DB: hos
       POSTGRES_USER: hos_owner
@@ -64,6 +64,8 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: hos-reports
       STORAGE_PASSWORD: ${STORAGE_PASSWORD:?缺少存储应用密码}
+      KNOWLEDGE_ENABLED: ${KNOWLEDGE_ENABLED:-0}
+      KNOWLEDGE_SECRET_KEY: ${KNOWLEDGE_SECRET_KEY:-}
     entrypoint: ['/bin/sh', '-ec']
     command:
       - |
@@ -77,8 +79,21 @@ services:
         if ! mc admin user info hos hosfiles | grep -q 'PolicyName: hos-reports'; then
           mc admin policy attach hos hos-reports --user hosfiles
         fi
+        if [ "$$KNOWLEDGE_ENABLED" = 1 ]; then
+          test -n "$$KNOWLEDGE_SECRET_KEY"
+          mc mb --ignore-existing hos/hos-knowledge
+          mc anonymous set none hos/hos-knowledge
+          mc admin policy create hos hos-knowledge /knowledge.json
+          if ! mc admin user info hos hosknowledge >/dev/null 2>&1; then
+            mc admin user add hos hosknowledge "$$KNOWLEDGE_SECRET_KEY"
+          fi
+          if ! mc admin user info hos hosknowledge | grep -q 'PolicyName: hos-knowledge'; then
+            mc admin policy attach hos hos-knowledge --user hosknowledge
+          fi
+        fi
     volumes:
       - ./infra/deploy/storage.json:/policy.json:ro
+      - ./infra/deploy/knowledge-storage.json:/knowledge.json:ro
 
   migrate:
     profiles: [maintenance]
@@ -88,6 +103,18 @@ services:
     environment:
       DATABASE_URL: postgresql://hos_owner:${POSTGRES_PASSWORD}@postgres:5432/hos
 
+  knowledge-init:
+    profiles: [maintenance]
+    image: ${HOS_POSTGRES_IMAGE:-postgres:17-alpine}
+    networks: [data]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      HOS_KNOWLEDGE_WORKER_PASSWORD: ${HOS_KNOWLEDGE_WORKER_PASSWORD:-}
+    volumes:
+      - ./infra/deploy/knowledge-worker.sql:/worker.sql:ro
+    entrypoint:
+      ['psql', '-X', '-h', 'postgres', '-U', 'hos_owner', '-d', 'hos', '-f', '/worker.sql']
+
   bootstrap:
     profiles: [maintenance]
     image: hos-api:${HOS_RELEASE}
@@ -95,6 +122,7 @@ services:
     environment:
       DATABASE_URL: &db postgresql://hos_app:${HOS_DB_PASSWORD}@postgres:5432/hos
       HOS_INITIAL_PASSWORD: ${HOS_INITIAL_PASSWORD:-}
+      KNOWLEDGE_VECTOR_ENABLED: ${KNOWLEDGE_VECTOR_ENABLED:-0}
     command:
       ['/bin/sh', '-ec', 'node infra/deploy/bootstrap.mjs && node packages/database/verify.mjs']
 
@@ -110,6 +138,15 @@ services:
       minio: { condition: service_healthy }
     environment:
       API_HOST: 0.0.0.0
+      KNOWLEDGE_ACCESS_KEY: hosknowledge
+      KNOWLEDGE_SECRET_KEY: ${KNOWLEDGE_SECRET_KEY:-}
+      KNOWLEDGE_ENABLED: ${KNOWLEDGE_ENABLED:-0}
+      KNOWLEDGE_VECTOR_ENABLED: ${KNOWLEDGE_VECTOR_ENABLED:-0}
+      KNOWLEDGE_STATS_MIN_SAMPLE: ${KNOWLEDGE_STATS_MIN_SAMPLE:-5}
+      KNOWLEDGE_PILOT_DEPARTMENTS: ${KNOWLEDGE_PILOT_DEPARTMENTS:-}
+      KNOWLEDGE_PATIENT_ENABLED: ${KNOWLEDGE_PATIENT_ENABLED:-0}
+      KNOWLEDGE_QA_ENABLED: ${KNOWLEDGE_QA_ENABLED:-1}
+      KNOWLEDGE_EXTERNAL_AI_ENABLED: '0'
       DATABASE_URL: *db
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       MINIO_ENDPOINT: http://minio:9000
@@ -132,6 +169,35 @@ services:
       interval: 5s
       timeout: 4s
       retries: 24
+
+  knowledge-worker:
+    profiles: [knowledge]
+    image: hos-api:${HOS_RELEASE}
+    init: true
+    restart: on-failure:3
+    networks: [data]
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      KNOWLEDGE_ENABLED: ${KNOWLEDGE_ENABLED:-0}
+      DATABASE_URL: postgresql://hos_knowledge_worker:${HOS_KNOWLEDGE_WORKER_PASSWORD:-}@postgres:5432/hos
+      KNOWLEDGE_VECTOR_ENABLED: ${KNOWLEDGE_VECTOR_ENABLED:-0}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      MINIO_ENDPOINT: http://minio:9000
+      KNOWLEDGE_ACCESS_KEY: hosknowledge
+      KNOWLEDGE_SECRET_KEY: ${KNOWLEDGE_SECRET_KEY:-}
+    command: ['node', 'apps/api/dist/modules/knowledge/worker.js']
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "const t=Number(require('fs').readFileSync('/tmp/hos-knowledge-ready'));if(!(Date.now()-t<30000))process.exit(1)",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
 
   web:
     image: hos-web:${HOS_RELEASE}

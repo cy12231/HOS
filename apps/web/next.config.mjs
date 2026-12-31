@@ -11,6 +11,7 @@ export default {
   outputFileTracingRoot: root,
   // Windows 开发机通常同时运行数据库和本地服务，限制构建时的并行内存开销。
   experimental: {
+    proxyClientMaxBodySize: '21mb',
     ...(process.platform === 'win32' || process.env.HOS_STANDALONE === '1' ? { cpus: 1 } : {}),
     webpackMemoryOptimizations: true,
   },

@@ -1,5 +1,6 @@
 'use client'
 import { sessionEvents } from '../../features/session-events'
+import { KnowledgeEntry } from '../../features/knowledge'
 import { saveAttachment, type FileData } from '../../features/report-file'
 import { flushSync } from 'react-dom'
 import { useState, useEffect, useRef, type FormEvent } from 'react'
@@ -96,6 +97,7 @@ type Visit = {
   }[]
 }
 type State = {
+  knowledgeEnabled?: boolean
   section: string
   total?: number
   summaryCounts?: { due: number; pickup: number; unread: number }
@@ -680,6 +682,16 @@ export default function PatientPage() {
             {s.hospital}
             <span>/</span>患者服务
           </div>
+          <KnowledgeEntry
+            key={p.number}
+            who={{
+              name: p.name || '患者',
+              role: '患者',
+              patient: true,
+              version: s.version,
+              csrf: s.csrf,
+            }}
+          />
           <button
             className="icon bell"
             title="就医提醒"

@@ -40,6 +40,7 @@ function snapshot(root) {
     'packages/contracts',
     'packages/database/verify.mjs',
     'infra/deploy/reconcile.mjs',
+    'infra/deploy/business-state.mjs',
   ]) {
     cpSync(path, join(root, path), {
       recursive: true,

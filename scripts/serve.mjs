@@ -49,5 +49,19 @@ for (const workspace of ['@hos/api', '@hos/web']) {
   })
 }
 
+if (process.env.NODE_ENV !== 'production') process.env.KNOWLEDGE_ENABLED ??= '1'
+if (process.env.KNOWLEDGE_ENABLED === '1' && process.env.HOS_LOCAL_DEMO !== '1') {
+  const worker = spawn(process.execPath, [process.env.npm_execpath, 'run', 'knowledge:worker'], {
+    stdio: 'inherit',
+    detached: !windows,
+  })
+  services.add(worker)
+  worker.once('error', () => console.error('无法启动知识库后台任务'))
+  worker.once('exit', () => {
+    services.delete(worker)
+    if (!stopping) console.warn('知识库后台任务已停止，其他服务继续运行。')
+  })
+}
+
 process.on('SIGINT', () => stop(130))
 process.on('SIGTERM', () => stop(143))

@@ -46,6 +46,8 @@ export async function testHospital(t: TestContext, testPage?: RequestHandler) {
     )
     const { installWindowConstraints } = await import('./window-constraints.mjs')
     installWindowConstraints(dbPath)
+    const { installKnowledgeConstraints } = await import('./knowledge-constraints.mjs')
+    installKnowledgeConstraints(dbPath)
     emptyDatabase = readFileSync(dbPath)
   }
   return startHospital(t, true, testPage)
@@ -100,7 +102,9 @@ export async function startHospital(t: TestContext, sqlite: boolean, testPage?: 
         },
         body: body instanceof FormData ? body : JSON.stringify(body),
       })
-      const payload = await res.json()
+      const payload = res.headers.get('content-type')?.includes('application/octet-stream')
+        ? { data: Buffer.from(await res.arrayBuffer()) }
+        : await res.json()
       const message = method + ' ' + path + ' ' + JSON.stringify(payload).slice(0, 200)
       if (Array.isArray(status)) assert.ok(status.includes(res.status), message)
       else assert.equal(res.status, status, message)

@@ -12,6 +12,57 @@ npm run dev
 
 环境变量清理只影响当前终端，用于切回 PostgreSQL。正常情况下直接使用 `npm run dev` 即可。项目只操作 Compose 项目 `hos`，无需启动 Docker Desktop 里的其他项目。
 
+### 第 8.1 阶段 · 知识库基础设施
+
+知识库目录从 8.2 起在开发与演示环境默认开放，生产环境默认关闭。先安装锁文件中的依赖，在开发环境执行 `npm run dev`，启动流程会应用增量迁移。原有 `.env` 无须补字段。迁移创建六张空表，不创建公开库，不导入患者资料。
+
+- 在本地 `.env` 设置 `KNOWLEDGE_ENABLED=1` 并重启开发服务。超级管理员可在「角色权限」设置职工能力上限。职工和患者分别调用 `GET /api/v1/knowledge/capabilities` 与 `GET /api/v1/patient/knowledge/capabilities`，传 `baseId` 时验证库级授权。知识库首页及建库功能在 8.2 开放。
+- PostgreSQL 开发模式会初始化私有桶 `hos-knowledge` 并启动独立 Worker。显式启用知识库后也可单独用 `npm run knowledge:worker`。目前处理合成存储探针和失败上传的孤立对象清理。演示模式不启动 Worker，外部模型调用保持关闭。
+- 向量扩展默认关闭。先在独立数据卷和隔离副本验证包含 pgvector 的 PostgreSQL 17 镜像，确认备份可恢复后再配置 `HOS_POSTGRES_IMAGE`。禁止在原卷上直接试换镜像。在目标库设置 `KNOWLEDGE_VECTOR_ENABLED=1` 后运行 `npm run knowledge:vector`，用迁移账号安装扩展并验证临时向量读写。开发启动时也会执行这一步。原版 PostgreSQL 缺少扩展时保留 `0`。
+
+| 验证命令 | 覆盖范围 |
+| --- | --- |
+| `npm run test:phase81` | SQLite 隔离库六种身份、跨科限制、角色撤权、任务重试，以及下行向量测试 |
+| `npm run test:phase81:vector` | 内存 PostgreSQL（PGlite）的全量迁移、事务回退、向量读写和重复初始化，不连接现有数据卷 |
+| `npm run test:phase81:postgres` | 需本机 PostgreSQL、Redis 和 MinIO 运行。使用随机临时数据库、队列和桶，验证旧数据升级、匿名拒绝、进程退出恢复及去重，结束后清理。开启向量开关时另验本机扩展 |
+
+生产部署需先备份并完成隔离恢复演练。配置独立的 `KNOWLEDGE_SECRET_KEY`，启用知识库后运行原有 `bucket-init`，创建私有桶并更新 `hosknowledge` 存储账号对探针和知识文档目录的策略。`KNOWLEDGE_WORKER_DATABASE_URL` 指向同库的专用登录角色，按下列示例授权。迁移账号和对象存储根凭证不得交给生产 Worker。
+
+```sql
+GRANT USAGE ON SCHEMA public TO hos_knowledge_worker;
+GRANT SELECT, UPDATE (status, attempts, progress, "errorCode", "nextRunAt", "leaseUntil", "updatedAt")
+  ON knowledge_tasks TO hos_knowledge_worker;
+```
+
+部署应用后在同一发布项目显式启用 `knowledge` 配置组并启动 `knowledge-worker`。停写备份、回退或恢复前先停该服务。回退时关闭知识库开关并保留增量表，按原流程校验职工登录、挂号与收费。
+
+### 第 8.2 阶段 · 知识库管理
+
+在职工工作台或患者服务端点击顶部铃铛左侧的「医院知识库」。开发环境仅使用目录时无需向量服务、模型密钥或 Worker。显式设置 `KNOWLEDGE_ENABLED=0` 可关闭入口及目录接口。
+
+1. 超级管理员或科室主任点击「新建知识库」，选择模板和归属。主任仅能建立本科室的库。库创建后模板和归属锁定，默认停用。
+2. 在「知识库管理」打开库，维护分类、标签和「角色授权」。选择科室或全院，给目标角色的「阅读」设置「允许」并保存。患者仅可授权院级患者服务库。管理权不自动赋予阅读权。
+3. 确认启用后读者可按库名、分类和标签搜索。停用后资料与授权保留，读者不能访问。8.2 只展示目录，文档上传在 8.3 接入。
+4. `npm run test:phase82` 使用隔离演示库验证权限、切科、版本冲突、分类、标签、搜索、分页及停用，并在内存 PostgreSQL 验证约束。`npm run test:phase82:browser` 用本机 Chromium 浏览器验证两种屏宽及六种身份。`npm run test:phase82:postgres` 需要本机 PostgreSQL 运行，使用随机临时库验证并发编辑及授权查询。
+
+### 第 8.3 阶段 · 知识文档管理
+
+1. 在「医院知识库 → 知识库管理」选择库，增加分类。通过「角色授权」为目标职工角色允许投稿，需要下载时同时允许阅读和下载。启用知识库。管理员要自行上传也需要投稿授权。管理权限只允许管理文档状态，不会自动开放他人草稿正文。
+2. 进入库详情的「知识文档 → 上传文档」，每批最多 10 个 PDF、DOCX、TXT 或 Markdown 文件，单件最多 20 兆字节。请仅使用脱敏资料。文本文件使用 UTF-8。逐项查看结果，网络中断可用原提交标识重试。文本预览最多展示前 20 万字，图片、扫描件识别和版式还原不在本阶段范围内。
+3. 在「我的投稿」预览、上传新版、查看版本。删除后原链接立即停止向读者提供文档。回收站恢复为草稿，后续需重新审核发布。8.3 上传后显示「待处理」，索引和审核发布分别由 8.4 和 8.5 接入。
+4. `npm run dev:demo` 仅用于本机演示，文件保存在演示库内。`npm run dev` 使用 PostgreSQL 和 MinIO。生产部署需执行新增迁移并同步升级网关、存储策略、接口和后台任务。备份应包含数据库和对应的知识库私有桶。
+5. `npm run test:phase83` 在隔离库中测试文件校验、授权、版本并发、回收站、审计和迁移约束。`npm run test:phase82:browser` 的宽窄屏流程同时覆盖混合批次上传、结果和预览。
+
+### 第 8.4 阶段 · 文档解析与向量索引
+
+上传完成后文档会进入「待处理」。PostgreSQL 环境由 `knowledge-worker` 消费 `DOCUMENT_INDEX` 任务，抽取全文、按章节和段落分段并保存原文偏移、标题、关键词和校验摘要。演示库使用关键词索引，界面会显示当前没有启用外部向量服务。
+
+显式设置 `KNOWLEDGE_VECTOR_ENABLED=1` 只会在已经验证 pgvector 的 PostgreSQL 环境创建本地哈希向量配置，禁止把文档发送到外部服务。每次重建都会写入新的 generation，失败时保留原活动批次。管理员可通过任务接口查询状态，文档作者或管理者可重新索引。
+
+新增接口包括 `GET /api/v1/knowledge/tasks/{id}`、`POST /api/v1/knowledge/tasks/{id}/retry` 和 `POST /api/v1/knowledge/versions/{id}/reindex`。生产环境必须先执行迁移、确认向量扩展和数据库权限，再启用向量开关。
+
+`npm run test:phase84` 会验证长文解析、分段定位、关键词索引、索引重建、独立批次及迁移约束。
+
 ### 首次启动与登录
 
 1. 启动脚本读取项目根目录的 `.env`，缺少文件时自动生成。旧版配置缺少初始登录密码时会自动补充。
@@ -207,3 +258,75 @@ npm run deploy:phase710
 2. 妥善保留 `private/backups` 中同名的压缩包和签名清单。压缩包未加密，需保存在受限、加密的介质上。将 `release.env` 中的数据库与存储凭据、患者服务密钥、独立清单签名密钥和证书私钥另外加密托管。保存对应应用镜像、数据库与对象存储镜像版本及 `release.json`，不要提前清理旧镜像。
 3. 运行 `npm run deploy:restore -- snapshot-实际编号`，用命令输出的完整编号替换示例。校验签名、摘要和密钥后，在随机命名的新项目空卷中恢复。核对数据库权限、附件内容、审计数量、账单、实收与退款汇总，记录耗时及恢复时间点。演练结束停止隔离服务并保留卷供复核，不切换现网。复核后按数据保留流程处置隔离副本。
 4. 恢复演练通过后再执行 `npm run deploy:up`。升级失败时保持停写，先确认迁移兼容性、未决挂号和资金流水。新版本尚未通过验证时，用 `npm run deploy:rollback -- current` 重启最后一次通过验证的镜像。新版本已通过并登记时，用 `npm run deploy:rollback` 切回上一个成功版本。两者都不逆向修改数据库。迁移不兼容时先隔离恢复和核账，禁止覆盖原卷。回退后重新验证登录、挂号、缴费、报告读取与账务。
+
+### 8.5 阶段 · 知识审核与发布
+
+本阶段实现知识文档从索引完成到审核、发布、撤回的闭环。作者可以提交已完成索引的版本，具备有效审核授权的人员可以按医院或科室范围审核，发布人员可以将已通过版本发布到指定受众。患者可见内容仅允许发布到院级“患者服务”知识库。
+
+- 审核接口：`GET /api/v1/knowledge/reviews`、`POST /api/v1/knowledge/versions/{id}/submit`、`POST /api/v1/knowledge/versions/{id}/review`。
+- 发布接口：`POST /api/v1/knowledge/versions/{id}/publish`、`POST /api/v1/knowledge/versions/{id}/withdraw`。发布会更新当前版本指针，撤回会清除患者端可见指针。
+- 审核授权：超级管理员通过 `GET/POST /api/v1/knowledge/reviewer-grants` 管理授权，可按医院、科室、有效期和专业设置，并可通过 `POST /api/v1/knowledge/reviewer-grants/{id}/revoke` 撤销。
+- 作者不能审核或发布自己的文档。驳回必须填写原因，患者服务知识库必须是院级知识库。发布者仍需在知识库权限中拥有 `PUBLISH` 权限，超级管理员也应显式配置该权限。
+- `npm run test:phase85` 使用隔离数据库验证投稿、审核授权、专业审核、患者发布、版本指针、撤回和 8.1 至 8.4 回归。真实 PostgreSQL 的部署验证仍需在 PostgreSQL、Redis 和 MinIO 启动后执行。
+
+### 8.6 阶段：模型配置与智能问答
+
+本阶段完成知识库问答的后端接口、权限校验、会话记录和前端操作入口。问答只检索当前账号有权访问、已发布且处于当前版本的文档，并在回答中保存引用片段。
+
+- 模型配置接口：`GET /api/v1/knowledge/models`、`PUT /api/v1/knowledge/models/{purpose}`、`POST /api/v1/knowledge/models/{purpose}/test`。仅超级管理员可以配置模型，首版支持本地模拟模型，外部模型调用默认关闭。
+- 检索接口：`POST /api/v1/knowledge/search`，按知识库权限过滤已发布文档，返回匹配片段和定位信息。
+- 问答接口：`POST /api/v1/knowledge/conversations`、`POST /api/v1/knowledge/conversations/{id}/messages`。患者端对应 `/api/v1/patient/knowledge` 路径，问答会话归属当前职工或患者账号。
+- 数据表：新增 `knowledge_conversations`、`knowledge_messages`、`knowledge_citations`，支持请求幂等、回答状态和引用证据追溯。
+- 前端知识中心新增“智能问答”入口，支持选择知识库、提交问题、查看回答和展开引用依据。
+- 验证命令：`npm run test:phase86`。测试覆盖模型配置权限、知识库 ASK 权限、已发布版本检索、问答会话、引用证据和重复请求幂等性。
+
+当前首版使用本地确定性模拟回答和关键词排序，未连接外部大模型。向量索引能力已在 8.4 完成，后续可将检索策略升级为关键词与向量的混合检索。
+
+### 8.7 阶段：问答历史、停止生成、收藏与反馈
+
+本阶段在 8.6 智能问答基础上增加会话历史、消息查询、会话删除、停止生成、回答收藏和有用性反馈。所有查询均按当前职工或患者账号隔离，删除会话使用软删除并保留审计关联。
+
+- 新增接口：`GET /api/v1/knowledge/conversations`、`GET /api/v1/knowledge/conversations/{id}/messages`、`DELETE /api/v1/knowledge/conversations/{id}`。
+- 新增停止与反馈接口：`POST /api/v1/knowledge/conversations/{id}/messages/{messageId}/stop`、`PUT /api/v1/knowledge/conversations/{id}/messages/{messageId}/feedback`。
+- 新增收藏接口：`GET/POST /api/v1/knowledge/favorites`、`DELETE /api/v1/knowledge/favorites/{id}`，支持收藏回答和知识文档。
+- 新增数据表：`knowledge_favorites`、`knowledge_feedback`，并增加应用账号读写权限和数据库验证。
+- 前端智能问答面板增加问答历史、我的收藏、删除会话、回答反馈和收藏回答操作。
+- 验证命令：`npm run test:phase87`。8.7 专项测试覆盖历史查询、消息查询、软删除、收藏去重、反馈更新和停止已完成回答。
+
+停止生成接口对已完成回答保持幂等，只有处于排队或生成中的消息才会转为 `STOPPED`。
+
+### 8.8 阶段：知识库业务联动
+
+8.8 将知识库查询接入医院业务工作台，提供只读业务知识查询，不写入医疗或收费记录。
+
+- `POST /api/v1/knowledge/lookups/{kind}` 面向职工端，`kind` 支持 `HOSPITAL`、`DEPARTMENT`、`MEDICAL`、`NURSING` 和 `BILLING`。
+- `POST /api/v1/patient/knowledge/lookups/{kind}` 面向患者端，`PATIENT_SERVICE` 类型用于患者服务知识查询。
+- 角色范围受限，医生只能查询 `MEDICAL`，护士只能查询 `NURSING`，收费员只能查询 `BILLING`，科室主任可查询医院和科室知识，超级管理员可查询全部适用知识。
+- 服务端校验医院、科室、角色和知识库权限，只检索已发布版本，返回 `readOnly: true`、答案和引用定位。
+- 前端在职工工作台顶部增加业务知识查询入口，展示当前角色范围并明确不会修改业务数据。
+- 验证命令：`npm run test:phase88`，覆盖角色类型隔离、错误知识库拒绝和只读结果。
+
+### 8.9 知识库运营统计
+
+知识中心的“使用统计”按上海自然日展示 7、30 或 90 天内的检索、问答、引用、反馈、任务和模型使用情况。接口为 `GET /api/v1/knowledge/statistics`、`GET /api/v1/knowledge/statistics/topics`，保留 `/knowledge/stats` 别名。按角色、科室及知识库统计权限限制范围。使用事件从迁移启用后记录，不推算之前的调用量和费用。小样本阈值 `KNOWLEDGE_STATS_MIN_SAMPLE` 默认为 5。运行 `npm run test:phase89` 验证。
+
+### 8.10 知识库综合验收与生产部署
+
+**已有容器版的一键升级**
+
+在可以通过 `docker version --format '{{.Server.Version}}'` 读取服务端版本的本机终端运行 `npm run deploy:phase810:all`。命令依次补齐缺失配置、预检、准备数据库镜像、执行隔离演练、冷备原库、在恢复副本演练迁移、升级与复验。首次从默认 PostgreSQL 17 Alpine 升级时，会用 `infra/postgres/Dockerfile` 构建带 pgvector 的镜像，需能访问 Alpine 软件源和 pgvector 官方 GitHub 仓库。已有自定义镜像保留。首次启用且未指定试点时，默认使用心内科编码 `heart`，患者入口保持关闭，沿用知识库原有授权。试点编码可在私有配置中修改。仅预检候选配置可用 `npm run deploy:phase810:plan`。原库冷备和副本演练通过后才写入候选开关和镜像配置。
+
+使用 Node.js 22.20.0 和本机 Docker Compose。以下命令在 HOS 根目录执行。发布目标沿用 `hos-release` 本机 HTTPS 网关。首版使用本地模拟问答与关键词检索，向量计算和外部模型默认关闭。即使不计算向量，8.4 的列类型也要求数据库安装 pgvector。
+
+1. 执行 `npm run test:phase810`，覆盖知识库各阶段接口、隔离 PostgreSQL 迁移、并发发布与检索、故障恢复、权限撤销和部署失败处理。另用 `npm run test:phase82:browser` 检查浏览器交互。测试输出的 P95、错误率和命中判断仅针对合成样本。
+2. 新环境执行 `npm run deploy:init`。已有私有配置执行 `npm run deploy:phase810:init` 仅追加缺失项，保留旧密钥。将 `infra/deploy/private/release.env` 中的 `HOS_POSTGRES_IMAGE` 指向院内已验证、固定版本且包含 pgvector 的 PostgreSQL 17 镜像，确保数据目录、系统用户和排序规则与旧卷兼容。普通 `postgres:17-alpine` 不满足条件。妥善备份私有配置与证书，禁止提交。已有知识桶或任务角色必须沿用原凭据。
+3. 设置 `KNOWLEDGE_ENABLED=1`、`KNOWLEDGE_PATIENT_ENABLED=0`。在 `KNOWLEDGE_PILOT_DEPARTMENTS` 填写逗号分隔的试点科室编码。超级管理员仍可管理，其他职工仍须通过角色和知识库授权。清空试点名单会向全部有权限的职工开放，最后单独开启患者入口。患者仅能读取获授权的现行患者服务文档。
+4. 运行 `npm run deploy:phase810:check` 做静态预检。已有可回退版本时执行 `npm run deploy:phase810:drill`，在随机隔离项目使用合成文档演练私有存储、队列、冷备恢复、索引重建、断连恢复及版本切换。演练不覆盖生产卷。首次空库安装使用 `npm run deploy:up`，先建立可回退的基线。
+5. 维护期执行 `npm run deploy:phase810` 升级已有部署。先构建，再停止网关、应用及任务，签名冷备数据库和对象卷。在恢复副本迁移，核对附件、账务、知识文档原件与预览、发布指针、权限、引用和任务。有已索引文档时抽取一份在隔离副本重建。正式迁移后与副本结果比对，通过 HTTPS 和任务心跳检查后登记版本。若演练库无可抽样的文档，需另保留合成文档演练结果。
+6. 运行 `npm run deploy:phase810:verify` 复核。每次调整灰度配置后重新发布和验证。记录版本、迁移清单、备份编号、演练项目与耗时、测试输出、试点范围和院方签收结果。无完整演练和签收证据时保持试点。
+
+**降级与回退**
+
+- 设置 `KNOWLEDGE_QA_ENABLED=0` 并重新创建 API 服务可暂停新问答和业务问答，保留已授权检索与阅读。整体关闭时设置 `KNOWLEDGE_ENABLED=0` 并停止任务服务，保留知识桶和凭据。
+- 正式迁移前失败恢复原服务。正式迁移或核对出错后保持停写，先查明原因并核对冷备。可用 `npm run deploy:restore -- snapshot-实际编号` 创建隔离恢复副本。请按日志记录副本名称，核验后按院方数据保留规定处理。
+- 在确认旧版数据库兼容后使用 `npm run deploy:rollback` 回退应用，关闭知识库并停止任务，保留新增表和对象。回退后保持私有配置中的知识库开关关闭，重新开放前再走升级流程。

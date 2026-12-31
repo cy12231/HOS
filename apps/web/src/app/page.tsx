@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { BusinessLookupEntry, KnowledgeEntry } from '../features/knowledge'
 import {
   needsPasswordUpgrade,
   passwordError,
@@ -654,6 +655,11 @@ export default function Home() {
                 </>
               )}
             </div>
+            {data.knowledgeEnabled && <BusinessLookupEntry />}
+            <KnowledgeEntry
+              key={user.id + ':' + user.dept + ':' + user.role}
+              who={{ name: user.name, role: user.role, version: data.version, csrf: data.csrf }}
+            />
             <button
               className="icon bell"
               aria-label="通知"

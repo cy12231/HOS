@@ -25,65 +25,86 @@ model Role {
 }
 
 model Hospital {
-  checkInMinutes Int          @default(30)
-  holdMinutes    Int          @default(15)
-  id             String       @id @default(uuid()) @db.Uuid
-  name           String
-  address        String
-  phone          String
-  notice         String
-  pageSize       Int          @default(6)
-  timeout        Int          @default(30)
-  version        Int          @default(1)
-  departments    Department[]
-  patients       Patient[]
+  knowledgeModels         KnowledgeModelConfig[]
+  knowledgeConversations  KnowledgeConversation[]
+  knowledgeFavorites      KnowledgeFavorite[]
+  knowledgeFeedback       KnowledgeFeedback[]
+  knowledgeReviewerGrants KnowledgeReviewerGrant[]
+  knowledgeBases          KnowledgeBase[]
+  knowledgeTasks          KnowledgeTask[]
+  checkInMinutes          Int                      @default(30)
+  holdMinutes             Int                      @default(15)
+  id                      String                   @id @default(uuid()) @db.Uuid
+  name                    String
+  address                 String
+  phone                   String
+  notice                  String
+  pageSize                Int                      @default(6)
+  timeout                 Int                      @default(30)
+  version                 Int                      @default(1)
+  departments             Department[]
+  patients                Patient[]
 
   @@map("hospitals")
 }
 
 model Department {
-  windows       CashWindow[]
-  bills         Bill[]
-  clinicEnabled Boolean      @default(true)
-  id            String       @id @default(uuid()) @db.Uuid
-  code          String       @unique
-  name          String
-  location      String
-  active        Boolean      @default(true)
-  version       Int          @default(1)
-  hospitalId    String       @db.Uuid
-  hospital      Hospital     @relation(fields: [hospitalId], references: [id])
-  members       Membership[]
-  sessions      Session[]
-  encounters    Encounter[]
+  knowledgeReads          KnowledgeRead[]
+  knowledgeBases          KnowledgeBase[]
+  knowledgeRules          KnowledgePermission[]
+  knowledgeReviewerGrants KnowledgeReviewerGrant[]
+  windows                 CashWindow[]
+  bills                   Bill[]
+  clinicEnabled           Boolean                  @default(true)
+  id                      String                   @id @default(uuid()) @db.Uuid
+  code                    String                   @unique
+  name                    String
+  location                String
+  active                  Boolean                  @default(true)
+  version                 Int                      @default(1)
+  hospitalId              String                   @db.Uuid
+  hospital                Hospital                 @relation(fields: [hospitalId], references: [id])
+  members                 Membership[]
+  sessions                Session[]
+  encounters              Encounter[]
 
   @@unique([hospitalId, name])
   @@map("departments")
 }
 
 model User {
-  createdWindowSchedules CashWindowSchedule[]  @relation("ScheduleCreator")
-  requestedShifts        CashierShiftRequest[] @relation("ShiftApplicant")
-  replacementShifts      CashierShiftRequest[] @relation("ShiftReplacement")
-  reviewedShifts         CashierShiftRequest[] @relation("ShiftReviewer")
+  knowledgeDocuments     KnowledgeDocument[]
+  knowledgeVersions      KnowledgeDocumentVersion[]
+  knowledgeReads         KnowledgeRead[]
+  knowledgeReviews       KnowledgeReview[]
+  knowledgeConversations KnowledgeConversation[]    @relation("KnowledgeUserConversations")
+  knowledgeFavorites     KnowledgeFavorite[]        @relation("KnowledgeUserFavorites")
+  knowledgeFeedback      KnowledgeFeedback[]        @relation("KnowledgeUserFeedback")
+  reviewerGrants         KnowledgeReviewerGrant[]   @relation("ReviewerGrantUser")
+  approvedReviewerGrants KnowledgeReviewerGrant[]   @relation("ReviewerGrantApprover")
+  knowledgeBases         KnowledgeBase[]
+  createdWindowSchedules CashWindowSchedule[]       @relation("ScheduleCreator")
+  requestedShifts        CashierShiftRequest[]      @relation("ShiftApplicant")
+  replacementShifts      CashierShiftRequest[]      @relation("ShiftReplacement")
+  reviewedShifts         CashierShiftRequest[]      @relation("ShiftReviewer")
   reviewedHandovers      CashierHandover[]
   consultations          ConsultationCharge[]
   windows                CashWindow[]
-  id                     String                @id @default(uuid()) @db.Uuid
-  login                  String                @unique
+  id                     String                     @id @default(uuid()) @db.Uuid
+  login                  String                     @unique
   passwordHash           String
   name                   String
-  phone                  String                @default("")
-  photo                  Int                   @default(-1)
-  active                 Boolean               @default(true)
-  version                Int                   @default(1)
+  phone                  String                     @default("")
+  photo                  Int                        @default(-1)
+  active                 Boolean                    @default(true)
+  version                Int                        @default(1)
   role                   RoleCode
-  identity               Role                  @relation(fields: [role], references: [code])
+  identity               Role                       @relation(fields: [role], references: [code])
   members                Membership[]
   sessions               Session[]
   revisions              RecordVersion[]
-  authored               ClinicalEntry[]       @relation("author")
-  assigned               ClinicalEntry[]       @relation("assignee")
+  authored               ClinicalEntry[]            @relation("author")
+  assigned               ClinicalEntry[]            @relation("assignee")
   executions             OrderExecution[]
 
   @@map("users")
@@ -519,21 +540,25 @@ model Closing {
 }
 
 model PortalAccount {
-  readAt       DateTime?       @db.Timestamptz(3)
-  viewed       Json?
-  phoneHash    String?         @unique
-  emailHash    String?         @unique
-  emailHint    String?
-  phoneTail    String?
-  passwordHash String?
-  profile      Json?
-  notify       Boolean         @default(true)
-  sessions     PortalSession[]
-  readings     Reading[]
-  patientId    String          @id @db.Uuid
-  patient      Patient         @relation(fields: [patientId], references: [id])
-  active       Boolean         @default(true)
-  version      Int             @default(1)
+  knowledgeReads         KnowledgeRead[]
+  knowledgeConversations KnowledgeConversation[]
+  knowledgeFavorites     KnowledgeFavorite[]     @relation("KnowledgePatientFavorites")
+  knowledgeFeedback      KnowledgeFeedback[]     @relation("KnowledgePatientFeedback")
+  readAt                 DateTime?               @db.Timestamptz(3)
+  viewed                 Json?
+  phoneHash              String?                 @unique
+  emailHash              String?                 @unique
+  emailHint              String?
+  phoneTail              String?
+  passwordHash           String?
+  profile                Json?
+  notify                 Boolean                 @default(true)
+  sessions               PortalSession[]
+  readings               Reading[]
+  patientId              String                  @id @db.Uuid
+  patient                Patient                 @relation(fields: [patientId], references: [id])
+  active                 Boolean                 @default(true)
+  version                Int                     @default(1)
 
   @@map("patient_accounts")
 }
@@ -843,4 +868,478 @@ model CashierShiftClosing {
   createdAt    DateTime           @default(now()) @db.Timestamptz(3)
 
   @@map("cashier_shift_closings")
+}
+
+enum KnowledgeType {
+  HOSPITAL
+  DEPARTMENT
+  MEDICAL
+  NURSING
+  BILLING
+  PATIENT_SERVICE
+}
+
+enum KnowledgeAction {
+  MANAGE
+  GRANT
+  READ
+  DOWNLOAD
+  CONTRIBUTE
+  REVIEW
+  PUBLISH
+  ASK
+  STATS
+}
+
+enum KnowledgeSubject {
+  STAFF
+  PATIENT
+}
+
+enum KnowledgeEffect {
+  ALLOW
+  DENY
+}
+
+enum KnowledgeTaskStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+model KnowledgeBase {
+  documents      KnowledgeDocument[]
+  id             String                @id @default(uuid()) @db.Uuid
+  hospitalId     String                @db.Uuid
+  hospital       Hospital              @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  departmentId   String?               @db.Uuid
+  department     Department?           @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  type           KnowledgeType
+  name           String
+  normalizedName String
+  description    String                @default("")
+  cover          String                @default("")
+  active         Boolean               @default(false)
+  version        Int                   @default(1)
+  accessVersion  Int                   @default(1)
+  createdBy      String                @db.Uuid
+  creator        User                  @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  createdAt      DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime              @updatedAt @db.Timestamptz(3)
+  permissions    KnowledgePermission[]
+  categories     KnowledgeCategory[]
+  tags           KnowledgeTag[]
+
+  @@unique([hospitalId, departmentId, normalizedName])
+  @@index([hospitalId, active, type])
+  @@map("knowledge_bases")
+}
+
+model KnowledgePermission {
+  id           String           @id @default(uuid()) @db.Uuid
+  baseId       String           @db.Uuid
+  base         KnowledgeBase    @relation(fields: [baseId], references: [id], onDelete: Restrict)
+  subjectType  KnowledgeSubject
+  roleCode     RoleCode?
+  departmentId String?          @db.Uuid
+  department   Department?      @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  action       KnowledgeAction
+  effect       KnowledgeEffect
+
+  @@index([baseId, subjectType, roleCode])
+  @@map("knowledge_permissions")
+}
+
+model KnowledgeCategory {
+  documents KnowledgeDocument[]
+  id        String              @id @default(uuid()) @db.Uuid
+  baseId    String              @db.Uuid
+  base      KnowledgeBase       @relation(fields: [baseId], references: [id], onDelete: Restrict)
+  parentId  String?             @db.Uuid
+  parent    KnowledgeCategory?  @relation("Tree", fields: [baseId, parentId], references: [baseId, id], onDelete: Restrict, onUpdate: NoAction)
+  children  KnowledgeCategory[] @relation("Tree")
+  name      String
+  sort      Int                 @default(0)
+  version   Int                 @default(1)
+
+  @@unique([baseId, id])
+  @@unique([baseId, parentId, name])
+  @@map("knowledge_categories")
+}
+
+model KnowledgeTag {
+  documents      KnowledgeDocumentTag[]
+  id             String                 @id @default(uuid()) @db.Uuid
+  baseId         String                 @db.Uuid
+  base           KnowledgeBase          @relation(fields: [baseId], references: [id], onDelete: Restrict)
+  name           String
+  normalizedName String
+  linked         KnowledgeBaseTag?
+
+  @@unique([baseId, normalizedName])
+  @@unique([baseId, id])
+  @@map("knowledge_tags")
+}
+
+model KnowledgeBaseTag {
+  baseId String       @db.Uuid
+  tagId  String       @db.Uuid
+  tag    KnowledgeTag @relation(fields: [baseId, tagId], references: [baseId, id], onDelete: Cascade)
+
+  @@id([baseId, tagId])
+  @@map("knowledge_base_tags")
+}
+
+model KnowledgeDocument {
+  id               String                     @id @default(uuid()) @db.Uuid
+  baseId           String                     @db.Uuid
+  base             KnowledgeBase              @relation(fields: [baseId], references: [id], onDelete: Restrict)
+  categoryId       String                     @db.Uuid
+  category         KnowledgeCategory          @relation(fields: [baseId, categoryId], references: [baseId, id], onDelete: Restrict, onUpdate: NoAction)
+  title            String
+  createdBy        String                     @db.Uuid
+  creator          User                       @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  currentVersionId String?                    @db.Uuid
+  current          KnowledgeDocumentVersion?  @relation("KnowledgePublished", fields: [id, currentVersionId], references: [documentId, id], onDelete: Restrict, onUpdate: NoAction)
+  versions         KnowledgeDocumentVersion[] @relation("KnowledgeHistory")
+  tags             KnowledgeDocumentTag[]
+  favorites        KnowledgeFavorite[]
+  version          Int                        @default(1)
+  deletedAt        DateTime?                  @db.Timestamptz(3)
+  createdAt        DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime                   @updatedAt @db.Timestamptz(3)
+
+  @@unique([baseId, id])
+  @@unique([id, currentVersionId])
+  @@index([baseId, deletedAt, updatedAt])
+  @@index([baseId, categoryId])
+  @@map("knowledge_documents")
+}
+
+model KnowledgeDocumentTag {
+  baseId     String            @db.Uuid
+  documentId String            @db.Uuid
+  tagId      String            @db.Uuid
+  document   KnowledgeDocument @relation(fields: [baseId, documentId], references: [baseId, id], onDelete: Cascade, onUpdate: NoAction)
+  tag        KnowledgeTag      @relation(fields: [baseId, tagId], references: [baseId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([documentId, tagId])
+  @@index([baseId, tagId])
+  @@map("knowledge_document_tags")
+}
+
+model KnowledgeDocumentVersion {
+  chunks           KnowledgeChunk[]
+  indexTasks       KnowledgeTask[]
+  id               String              @id @default(uuid()) @db.Uuid
+  documentId       String              @db.Uuid
+  document         KnowledgeDocument   @relation("KnowledgeHistory", fields: [documentId], references: [id], onDelete: Restrict)
+  publishedBy      KnowledgeDocument?  @relation("KnowledgePublished")
+  revision         Int
+  objectKey        String              @unique
+  mime             String
+  extension        String
+  bytes            Int
+  sha256           String
+  previewHash      String
+  source           String              @default("")
+  summary          String              @default("")
+  publisher        String              @default("")
+  sourceVersion    String              @default("")
+  sourceDate       DateTime?           @db.Timestamptz(3)
+  reviewDueAt      DateTime?           @db.Timestamptz(3)
+  effectiveAt      DateTime?           @db.Timestamptz(3)
+  expiresAt        DateTime?           @db.Timestamptz(3)
+  audience         String              @default("STAFF")
+  isLatest         Boolean             @default(true)
+  processState     String              @default("QUEUED")
+  reviewState      String              @default("DRAFT")
+  activeGeneration Int                 @default(0)
+  publishedAt      DateTime?           @db.Timestamptz(3)
+  createdBy        String              @db.Uuid
+  creator          User                @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  createdAt        DateTime            @default(now()) @db.Timestamptz(3)
+  reads            KnowledgeRead[]
+  reviews          KnowledgeReview[]
+  citations        KnowledgeCitation[]
+
+  @@unique([documentId, revision])
+  @@unique([documentId, id])
+  @@index([createdBy, sha256])
+  @@map("knowledge_document_versions")
+}
+
+model KnowledgeReview {
+  id            String                   @id @default(uuid()) @db.Uuid
+  versionId     String                   @db.Uuid
+  version       KnowledgeDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  action        String
+  reviewerId    String                   @db.Uuid
+  reviewer      User                     @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  comment       String                   @default("")
+  audience      String                   @default("STAFF")
+  contentDigest String
+  createdAt     DateTime                 @default(now()) @db.Timestamptz(3)
+
+  @@index([versionId, createdAt])
+  @@index([reviewerId, createdAt])
+  @@map("knowledge_reviews")
+}
+
+model KnowledgeReviewerGrant {
+  id           String      @id @default(uuid()) @db.Uuid
+  hospitalId   String      @db.Uuid
+  hospital     Hospital    @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  departmentId String?     @db.Uuid
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  userId       String      @db.Uuid
+  user         User        @relation("ReviewerGrantUser", fields: [userId], references: [id], onDelete: Restrict)
+  specialty    String
+  approvedBy   String      @db.Uuid
+  approver     User        @relation("ReviewerGrantApprover", fields: [approvedBy], references: [id], onDelete: Restrict)
+  validFrom    DateTime    @db.Timestamptz(3)
+  validUntil   DateTime    @db.Timestamptz(3)
+  revokedAt    DateTime?   @db.Timestamptz(3)
+  version      Int         @default(1)
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@index([hospitalId, userId, revokedAt, validUntil])
+  @@map("knowledge_reviewer_grants")
+}
+
+model KnowledgeRead {
+  id           String                   @id @default(uuid()) @db.Uuid
+  versionId    String                   @db.Uuid
+  version      KnowledgeDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  userId       String?                  @db.Uuid
+  user         User?                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  patientId    String?                  @db.Uuid
+  patient      PortalAccount?           @relation(fields: [patientId], references: [patientId], onDelete: Restrict)
+  departmentId String?                  @db.Uuid
+  department   Department?              @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  lastReadAt   DateTime                 @default(now()) @db.Timestamptz(3)
+
+  @@unique([userId, versionId])
+  @@unique([patientId, versionId])
+  @@index([userId, lastReadAt])
+  @@index([patientId, lastReadAt])
+  @@map("knowledge_reads")
+}
+
+model KnowledgeTask {
+  indexVersionId String?                   @db.Uuid
+  indexVersion   KnowledgeDocumentVersion? @relation(fields: [indexVersionId], references: [id], onDelete: Restrict)
+  cycle          Int                       @default(1)
+  mode           String?
+  id             String                    @id @default(uuid()) @db.Uuid
+  hospitalId     String                    @db.Uuid
+  hospital       Hospital                  @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  kind           String
+  targetId       String                    @db.Uuid
+  generation     Int                       @default(1)
+  dedupeKey      String                    @unique
+  status         KnowledgeTaskStatus       @default(PENDING)
+  attempts       Int                       @default(0)
+  leaseUntil     DateTime?                 @db.Timestamptz(3)
+  progress       Int                       @default(0)
+  errorCode      String?
+  nextRunAt      DateTime                  @default(now()) @db.Timestamptz(3)
+  createdAt      DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime                  @updatedAt @db.Timestamptz(3)
+
+  @@unique([indexVersionId, generation])
+  @@index([status, nextRunAt])
+  @@index([status, leaseUntil])
+  @@index([hospitalId, targetId])
+  @@map("knowledge_tasks")
+}
+
+model KnowledgeModelConfig {
+  id             String               @id @default(uuid()) @db.Uuid
+  hospitalId     String               @db.Uuid
+  hospital       Hospital             @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  purpose        String               @default("EMBEDDING")
+  provider       String
+  model          String
+  revision       String
+  dimensions     Int
+  secretRef      String?
+  outboundPolicy String               @default("DENY")
+  baseIds        Json                 @default("[]")
+  budget         Int                  @default(500)
+  enabled        Boolean              @default(false)
+  version        Int                  @default(1)
+  embeddings     KnowledgeEmbedding[]
+  messages       KnowledgeMessage[]
+
+  @@unique([hospitalId, purpose, provider, model, revision])
+  @@unique([id, dimensions])
+  @@map("knowledge_model_configs")
+}
+
+model KnowledgeConversation {
+  id         String             @id @default(uuid()) @db.Uuid
+  hospitalId String             @db.Uuid
+  hospital   Hospital           @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  userId     String?            @db.Uuid
+  user       User?              @relation("KnowledgeUserConversations", fields: [userId], references: [id], onDelete: Restrict)
+  patientId  String?            @db.Uuid
+  patient    PortalAccount?     @relation(fields: [patientId], references: [patientId], onDelete: Restrict)
+  baseIds    Json               @default("[]")
+  title      String             @default("新会话")
+  deletedAt  DateTime?          @db.Timestamptz(3)
+  createdAt  DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime           @updatedAt @db.Timestamptz(3)
+  messages   KnowledgeMessage[]
+
+  @@index([hospitalId, userId, deletedAt, updatedAt])
+  @@index([hospitalId, patientId, deletedAt, updatedAt])
+  @@map("knowledge_conversations")
+}
+
+model KnowledgeMessage {
+  usage           KnowledgeUsageEvent[]
+  id              String                @id @default(uuid()) @db.Uuid
+  conversationId  String                @db.Uuid
+  conversation    KnowledgeConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  requestId       String                @unique
+  sender          String
+  state           String                @default("COMPLETED")
+  body            String
+  modelRevisionId String?               @db.Uuid
+  modelRevision   KnowledgeModelConfig? @relation(fields: [modelRevisionId], references: [id], onDelete: Restrict)
+  createdAt       DateTime              @default(now()) @db.Timestamptz(3)
+  citations       KnowledgeCitation[]
+  favorites       KnowledgeFavorite[]
+  feedback        KnowledgeFeedback[]
+
+  @@index([conversationId, createdAt])
+  @@index([state, createdAt])
+  @@map("knowledge_messages")
+}
+
+model KnowledgeUsageEvent {
+  id            String            @id @default(uuid()) @db.Uuid
+  hospitalId    String            @db.Uuid
+  departmentId  String?           @db.Uuid
+  baseIds       Json
+  requestId     String            @db.Uuid
+  attempt       Int               @default(1)
+  purpose       String
+  result        String
+  messageId     String?           @db.Uuid
+  message       KnowledgeMessage? @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  durationMs    Int
+  model         String?
+  inputTokens   Int?
+  outputTokens  Int?
+  priceRevision String?
+  costMicros    BigInt?
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@unique([requestId, purpose, attempt])
+  @@index([hospitalId, createdAt])
+  @@index([hospitalId, departmentId, createdAt])
+  @@index([messageId])
+  @@map("knowledge_usage_events")
+}
+
+model KnowledgeCitation {
+  id         String                   @id @default(uuid()) @db.Uuid
+  messageId  String                   @db.Uuid
+  message    KnowledgeMessage         @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  chunkId    String                   @db.Uuid
+  chunk      KnowledgeChunk           @relation(fields: [chunkId], references: [id], onDelete: Restrict)
+  versionId  String                   @db.Uuid
+  version    KnowledgeDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  generation Int
+  locator    String
+  rank       Int
+  excerpt    String
+
+  @@unique([messageId, rank])
+  @@index([chunkId])
+  @@index([versionId, generation])
+  @@map("knowledge_citations")
+}
+
+model KnowledgeFavorite {
+  id         String             @id @default(uuid()) @db.Uuid
+  hospitalId String             @db.Uuid
+  hospital   Hospital           @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  userId     String?            @db.Uuid
+  user       User?              @relation("KnowledgeUserFavorites", fields: [userId], references: [id], onDelete: Restrict)
+  patientId  String?            @db.Uuid
+  patient    PortalAccount?     @relation("KnowledgePatientFavorites", fields: [patientId], references: [patientId], onDelete: Restrict)
+  targetType String
+  messageId  String?            @db.Uuid
+  message    KnowledgeMessage?  @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  documentId String?            @db.Uuid
+  document   KnowledgeDocument? @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  title      String
+  createdAt  DateTime           @default(now()) @db.Timestamptz(3)
+
+  @@index([hospitalId, userId, createdAt])
+  @@index([hospitalId, patientId, createdAt])
+  @@index([messageId])
+  @@index([documentId])
+  @@map("knowledge_favorites")
+}
+
+model KnowledgeFeedback {
+  id         String           @id @default(uuid()) @db.Uuid
+  hospitalId String           @db.Uuid
+  hospital   Hospital         @relation(fields: [hospitalId], references: [id], onDelete: Restrict)
+  userId     String?          @db.Uuid
+  user       User?            @relation("KnowledgeUserFeedback", fields: [userId], references: [id], onDelete: Restrict)
+  patientId  String?          @db.Uuid
+  patient    PortalAccount?   @relation("KnowledgePatientFeedback", fields: [patientId], references: [patientId], onDelete: Restrict)
+  messageId  String           @db.Uuid
+  message    KnowledgeMessage @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  rating     String
+  comment    String           @default("")
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @db.Timestamptz(3)
+
+  @@unique([messageId, userId])
+  @@unique([messageId, patientId])
+  @@index([hospitalId, userId, createdAt])
+  @@index([hospitalId, patientId, createdAt])
+  @@map("knowledge_feedback")
+}
+
+model KnowledgeChunk {
+  id          String                   @id @default(uuid()) @db.Uuid
+  versionId   String                   @db.Uuid
+  version     KnowledgeDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  generation  Int
+  ordinal     Int
+  heading     String
+  pageNo      Int?
+  startOffset Int
+  endOffset   Int
+  tableHeader String?
+  text        String
+  keywords    String
+  language    String                   @default("zh-CN")
+  checksum    String
+  embeddings  KnowledgeEmbedding[]
+  citations   KnowledgeCitation[]
+
+  @@unique([versionId, generation, ordinal])
+  @@map("knowledge_chunks")
+}
+
+model KnowledgeEmbedding {
+  chunkId       String                 @db.Uuid
+  chunk         KnowledgeChunk         @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+  modelRevision String                 @db.Uuid
+  dimensions    Int
+  config        KnowledgeModelConfig   @relation(fields: [modelRevision, dimensions], references: [id, dimensions], onDelete: Restrict)
+  embedding     Unsupported("vector")?
+
+  @@id([chunkId, modelRevision])
+  @@index([modelRevision, dimensions])
+  @@map("knowledge_embeddings")
 }

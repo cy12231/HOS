@@ -5,10 +5,22 @@ import { spawnSync } from 'node:child_process'
 const dir = resolve('node_modules/.hos-demo')
 mkdirSync(dir, { recursive: true })
 const file = resolve(dir, 'schema.prisma')
-const schema = readFileSync('packages/database/prisma/schema.prisma', 'utf8')
-  .replace('provider = "postgresql"', 'provider = "sqlite"')
-  .replace('provider = "prisma-client-js"', 'provider = "prisma-client-js"\n  output = "./client"')
-  .replace(/ @db\.(Uuid|Timestamptz\(3\))/g, '')
+const schema =
+  readFileSync('packages/database/prisma/schema.prisma', 'utf8')
+    .replace('provider = "postgresql"', 'provider = "sqlite"')
+    .replace(/^ +embedding +Unsupported\("vector"\)\?\s*$/m, '')
+    .replace(
+      'provider = "prisma-client-js"',
+      'provider = "prisma-client-js"\n  output = "./client"',
+    )
+    .replace(/ @db\.(Uuid|Timestamptz\(3\))/g, '') +
+  `
+model KnowledgeDemoObject {
+  key String @id
+  content Bytes
+  @@map("knowledge_demo_objects")
+}
+`
 writeFileSync(file, schema)
 // 旧演示库只增加可空列和查重索引。已有值冲突会回滚，保留原始档案。
 const test = process.argv.includes('--test')
@@ -76,4 +88,6 @@ if (r.status !== 0) process.exit(1)
 if (!test) {
   const { installWindowConstraints } = await import('./window-constraints.mjs')
   installWindowConstraints(database)
+  const { installKnowledgeConstraints } = await import('./knowledge-constraints.mjs')
+  installKnowledgeConstraints(database)
 }

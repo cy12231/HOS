@@ -3,6 +3,7 @@
 @import '../features/workspace.css';
 @import '../features/clinical.css';
 @import '../features/portal.css';
+@import '../features/knowledge/center.css';
 
 :root {
   --ink: #11243a;

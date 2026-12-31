@@ -241,6 +241,7 @@ async function main() {
     if (mode !== 'infra') {
       generate()
       node('packages/database/prisma-cli.mjs', 'migrate', 'deploy', '--schema', schema)
+      if (process.env.KNOWLEDGE_VECTOR_ENABLED === '1') node('scripts/knowledge-vector.mjs')
       node('--import', 'tsx', 'scripts/seed.ts')
       node('packages/database/verify.mjs')
       console.log('当前数据库为本机 PostgreSQL。')

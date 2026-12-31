@@ -1,4 +1,6 @@
 import { auditFailed } from '../health/metrics'
+import { knowledgeOptions } from '../knowledge/policy'
+import { failedUsage } from '../knowledge/usage'
 import { Inject, Injectable } from '@nestjs/common'
 import { Prisma, type RoleCode } from '@prisma/client'
 import type { Request, Response } from 'express'
@@ -366,7 +368,9 @@ export class Access {
           }
           const policy = await tx.policy.findUnique({ where: { role } })
           const can = (name: string) =>
-            (pages[role].includes(name) || !!windowPermissions[role]?.includes(name)) &&
+            (pages[role].includes(name) ||
+              !!windowPermissions[role]?.includes(name) ||
+              knowledgeOptions(role).includes(name)) &&
             Array.isArray(policy?.denied) &&
             !policy.denied.includes(name)
           check(!page || can(page), 403, '无权执行此操作')
@@ -425,6 +429,7 @@ export class Access {
             : code === 'P2034' || code === 'P2025'
               ? new Problem('数据已变更，请刷新后重试', 409)
               : new Problem('数据服务暂不可用，请检查数据库和初始化配置', 503))
+      if (problem.getStatus() >= 500) await failedUsage(req, db, e)
       if (event.role) {
         try {
           await db.audit.create({ data: { ...event, result: problem.message } })

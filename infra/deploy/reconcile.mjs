@@ -1,42 +1,39 @@
 import { PrismaClient } from '@prisma/client'
 import { storage, download } from '../../apps/api/dist/modules/operations/attachments.js'
+import { readFile } from '../../apps/api/dist/modules/knowledge/files.js'
 import { createHash } from 'node:crypto'
+import { businessState } from './business-state.mjs'
 const db = new PrismaClient()
-// 冷备时服务已停止写入。只保留行数和内容校验值，不输出患者资料或病历。
-async function businessState() {
-  const result = {}
-  for (const table of [
-    'patients',
-    'patient_accounts',
-    'outpatient_slots',
-    'registrations',
-    'encounters',
-    'record_versions',
-    'clinical_entries',
-    'clinical_releases',
-    'billing_orders',
-    'payment_events',
-    'refund_requests',
-    'daily_closings',
-    'cashier_windows',
-    '_CashWindowToUser',
-    'receipt_prints',
-    'cashier_shift_templates',
-    'cash_window_schedules',
-    'cashier_attendance',
-    'cashier_shift_requests',
-    'cashier_handovers',
-    'cashier_shift_closings',
-    'report_attachments',
-  ]) {
-    const [row] = await db.$queryRawUnsafe(
-      `SELECT count(*)::text AS total, bit_xor(hashtextextended(to_jsonb(t)::text, 0))::text AS checksum FROM public."${table}" t`,
-    )
-    result[table] = row
+async function knowledgeState() {
+  const [bad] = await db.$queryRaw`
+    SELECT EXISTS(SELECT FROM knowledge_documents d LEFT JOIN knowledge_document_versions v ON d."currentVersionId"=v.id
+      WHERE d."currentVersionId" IS NOT NULL AND (v.id IS NULL OR v."documentId"<>d.id OR v."reviewState"<>'PUBLISHED'
+        OR NOT EXISTS (SELECT FROM knowledge_chunks c WHERE c."versionId"=v.id AND c.generation=v."activeGeneration")))
+      OR EXISTS(SELECT FROM knowledge_citations c LEFT JOIN knowledge_chunks k ON c."chunkId"=k.id
+        WHERE k.id IS NULL OR k."versionId"<>c."versionId" OR k.generation<>c.generation) AS invalid`
+  if (bad.invalid) throw Error('发布指针或引用不一致')
+  const digest = createHash('sha256')
+  let cursor,
+    versions = 0
+  for (;;) {
+    const rows = await db.knowledgeDocumentVersion.findMany({
+      select: { id: true, objectKey: true, sha256: true, previewHash: true },
+      orderBy: { id: 'asc' },
+      take: 50,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    })
+    if (!rows.length) break
+    for (const row of rows) {
+      await readFile(db, row.objectKey, row.sha256)
+      await readFile(db, row.objectKey + '.txt', row.previewHash)
+      digest.update(row.id + row.sha256 + row.previewHash)
+      cursor = row.id
+      versions++
+    }
   }
-  return result
+  return { versions, digest: digest.digest('hex') }
 }
-try {
+async function reconcile() {
   const { client, bucket } = storage()
   if (!(await client.bucketExists(bucket))) throw new Error('存储桶不存在')
   try {
@@ -64,9 +61,10 @@ try {
   }
   console.log(
     JSON.stringify({
+      knowledge: await knowledgeState(),
       attachments: count,
       digest: digest.digest('hex'),
-      business: await businessState(),
+      business: await businessState(db),
       audits: await db.audit.count(),
       bills: await db.bill.groupBy({
         by: ['status'],
@@ -88,8 +86,12 @@ try {
       }),
     }),
   )
+}
+try {
+  if (process.argv[2] === '--baseline') console.log(JSON.stringify(await businessState(db, true)))
+  else await reconcile()
 } catch {
-  console.error('存储桶、报告附件或账务核对失败')
+  console.error('私有存储、报告附件、知识文档、索引引用或账务核对失败')
   process.exitCode = 1
 } finally {
   await db.$disconnect()

@@ -134,6 +134,7 @@ export function uid() {
 export const periods = ['早班', '中班', '晚班']
 export type Result<T> = { items: T[]; page: number; pageSize: number; total: number }
 export type Data = {
+  knowledgeEnabled?: boolean
   demo: boolean
   businessDay: string
   examAllowed: boolean
@@ -146,6 +147,7 @@ export type Data = {
   denied: Partial<Record<Role, string[]>>
   policyVersions: Record<Role, number>
   windowPolicyOptions?: Partial<Record<Role, string[]>>
+  knowledgePolicyOptions?: Partial<Record<Role, string[]>>
   windowPermissions?: string[]
   version: number
   csrf: string
